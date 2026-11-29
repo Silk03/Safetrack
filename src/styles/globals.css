@@ -148,3 +148,22 @@ select option {
 .dark .leaflet-bar a:hover {
   background-color: hsl(var(--muted)) !important;
 }
+
+/* Print optimization for ID cards and emergency wristband tags */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #safetrack-print-area,
+  #safetrack-print-area * {
+    visibility: visible;
+  }
+  #safetrack-print-area {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    box-shadow: none !important;
+    border-color: #000000 !important;
+  }
+}

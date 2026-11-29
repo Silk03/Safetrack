@@ -1,21 +1,17 @@
-import { useState, useEffect, useRef } from 'react'
-import { Link } from 'react-router-dom'
-import { QRCodeSVG } from 'qrcode.react'
+import { useState, useEffect, useMemo } from 'react'
 import {
   QrCode,
-  Download,
-  Printer,
-  RefreshCw,
-  Power,
-  ExternalLink,
-  Phone,
+  Search,
   CheckCircle,
+  AlertCircle,
+  ShieldCheck,
+  ShieldAlert,
 } from 'lucide-react'
-import { Button } from '../../components/ui/Button'
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
-import { Badge } from '../../components/ui/Badge'
-import { Modal } from '../../components/ui/Modal'
+import { Input } from '../../components/ui/Input'
 import { EmptyState } from '../../components/ui/EmptyState'
+import { QrCard } from '../../components/qr/QrCard'
+import { QrPrintModal } from '../../components/qr/QrPrintModal'
+import { QrRevokeModal } from '../../components/qr/QrRevokeModal'
 import {
   subscribeToElderlyList,
   updateQrStatusInFirestore,
@@ -24,14 +20,20 @@ import {
 import { generateSecureQrToken } from '../../services/qr/qrService'
 import type { ElderlyProfile } from '../../types'
 
+type StatusFilter = 'all' | 'active' | 'deactivated'
+
 export function QrManagementPage() {
   const [profiles, setProfiles] = useState<ElderlyProfile[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [selectedForPrint, setSelectedForPrint] = useState<ElderlyProfile | null>(null)
-  const [feedbackMsg, setFeedbackMsg] = useState('')
-  const printAreaRef = useRef<HTMLDivElement>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
-  // Subscribe to live Firestore collection
+  // Modals state
+  const [selectedForPrint, setSelectedForPrint] = useState<ElderlyProfile | null>(null)
+  const [selectedForRevoke, setSelectedForRevoke] = useState<ElderlyProfile | null>(null)
+  const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  // Subscribe to live senior profiles
   useEffect(() => {
     setIsLoading(true)
     const unsubscribe = subscribeToElderlyList((liveProfiles) => {
@@ -41,56 +43,55 @@ export function QrManagementPage() {
     return () => unsubscribe()
   }, [])
 
-  // Toggle QR Status (Active / Deactivated) in Cloud Firestore
+  // Helper notification dispatcher
+  const notify = (text: string, type: 'success' | 'error' = 'success') => {
+    setFeedbackMsg({ type, text })
+    setTimeout(() => setFeedbackMsg(null), 4500)
+  }
+
+  // Toggle QR Status (Active / Deactivated)
   const handleToggleStatus = async (profile: ElderlyProfile) => {
     const nextStatus = profile.qrStatus === 'active' ? 'deactivated' : 'active'
     try {
       await updateQrStatusInFirestore(profile.id, profile.qrToken, nextStatus)
-      setFeedbackMsg(
-        `QR Code for ${profile.fullName} is now ${nextStatus.toUpperCase()}.`,
-      )
-      setTimeout(() => setFeedbackMsg(''), 4500)
+      notify(`QR Code for ${profile.fullName} is now ${nextStatus.toUpperCase()}.`)
     } catch {
-      setFeedbackMsg(`Failed to update QR status. Please check connection.`)
+      notify('Failed to update QR status. Please check connection.', 'error')
     }
   }
 
-  // Generate Replacement QR Token in Cloud Firestore
-  const handleGenerateReplacement = async (profile: ElderlyProfile) => {
+  // Revoke & Replace QR Token
+  const handleConfirmRevoke = async (profile: ElderlyProfile) => {
     const newToken = generateSecureQrToken()
     try {
       await replaceQrTokenInFirestore(profile.id, profile.qrToken, newToken, profile)
-      setFeedbackMsg(`Generated new QR token for ${profile.fullName}. Previous QR code was revoked.`)
-      setTimeout(() => setFeedbackMsg(''), 4500)
+      notify(`Replaced QR token for ${profile.fullName}. Previous bracelet was revoked.`)
     } catch {
-      setFeedbackMsg('Failed to revoke and replace QR token.')
+      notify('Failed to revoke and replace QR token.', 'error')
     }
   }
 
-  // Trigger Print
-  const handlePrint = () => {
-    window.print()
-  }
+  // Filtered and searched list
+  const filteredProfiles = useMemo(() => {
+    return profiles.filter((p) => {
+      const matchesSearch =
+        p.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        p.emergencyContactPhone.includes(searchQuery) ||
+        p.qrToken.toLowerCase().includes(searchQuery.toLowerCase())
 
-  // Download SVG utility
-  const handleDownloadQR = (profile: ElderlyProfile) => {
-    const svgEl = document.getElementById(`qr-svg-${profile.id}`)
-    if (!svgEl) return
-    const svgData = new XMLSerializer().serializeToString(svgEl)
-    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' })
-    const svgUrl = URL.createObjectURL(svgBlob)
-    const downloadLink = document.createElement('a')
-    downloadLink.href = svgUrl
-    downloadLink.download = `SafeTrack-QR-${profile.fullName.replace(/\s+/g, '_')}.svg`
-    document.body.appendChild(downloadLink)
-    downloadLink.click()
-    document.body.removeChild(downloadLink)
-    URL.revokeObjectURL(svgUrl)
-  }
+      if (!matchesSearch) return false
+      if (statusFilter === 'active') return p.qrStatus === 'active'
+      if (statusFilter === 'deactivated') return p.qrStatus === 'deactivated'
+      return true
+    })
+  }, [profiles, searchQuery, statusFilter])
+
+  const activeCount = profiles.filter((p) => p.qrStatus === 'active').length
+  const deactivatedCount = profiles.filter((p) => p.qrStatus === 'deactivated').length
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
+      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-border">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
@@ -100,19 +101,90 @@ export function QrManagementPage() {
             Generate, print, download, or revoke emergency QR identification codes for elderly bracelets.
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary/10 border border-primary/20 text-xs font-semibold text-primary">
-          <QrCode className="w-4 h-4" />
-          <span>{profiles.filter((p) => p.qrStatus === 'active').length} Active Bracelets</span>
+
+        {/* Quick Stats Pill */}
+        <div className="flex items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>{activeCount} Active</span>
+          </div>
+          {deactivatedCount > 0 && (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs font-semibold text-amber-700 dark:text-amber-400">
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>{deactivatedCount} Deactivated</span>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Action Notification Banner */}
+      {/* Notification Toast Banner */}
       {feedbackMsg && (
-        <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 flex items-center gap-2 text-xs font-semibold text-blue-800 dark:text-blue-300">
-          <CheckCircle className="w-4 h-4 text-blue-600" />
-          {feedbackMsg}
+        <div
+          className={`p-3.5 rounded-xl border flex items-center gap-2 text-xs font-semibold transition-all ${
+            feedbackMsg.type === 'success'
+              ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-900 text-blue-800 dark:text-blue-300'
+              : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-800 dark:text-red-300'
+          }`}
+        >
+          {feedbackMsg.type === 'success' ? (
+            <CheckCircle className="w-4 h-4 text-blue-600 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+          )}
+          <span>{feedbackMsg.text}</span>
         </div>
       )}
+
+      {/* Search and Status Filters */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        {/* Search */}
+        <div className="relative flex-1 max-w-md">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Input
+            placeholder="Search by senior name, phone, or token..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-9 text-xs h-10"
+          />
+        </div>
+
+        {/* Filter Pills */}
+        <div className="flex items-center rounded-xl bg-muted p-1 gap-1 text-xs font-semibold self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('all')}
+            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+              statusFilter === 'all'
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            All ({profiles.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('active')}
+            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+              statusFilter === 'active'
+                ? 'bg-card text-emerald-700 dark:text-emerald-400 shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            Active ({activeCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('deactivated')}
+            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+              statusFilter === 'deactivated'
+                ? 'bg-card text-slate-800 dark:text-slate-300 shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            Deactivated ({deactivatedCount})
+          </button>
+        </div>
+      </div>
 
       {/* QR Cards Grid */}
       {isLoading ? (
@@ -133,213 +205,46 @@ export function QrManagementPage() {
           actionLabel="Go to Elderly Registry"
           onAction={() => (window.location.href = '/elderly')}
         />
+      ) : filteredProfiles.length === 0 ? (
+        <EmptyState
+          icon={<Search className="w-6 h-6" />}
+          title="No Bracelets Match Search"
+          description={`No senior bracelets match "${searchQuery}". Try adjusting search keywords or clearing status filter.`}
+          actionLabel="Clear Filters"
+          onAction={() => {
+            setSearchQuery('')
+            setStatusFilter('all')
+          }}
+        />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6">
-          {profiles.map((profile) => {
-            const publicUrl = `${window.location.origin}/s/${profile.qrToken}`
-            const isActive = profile.qrStatus === 'active'
-
-            return (
-              <Card
-                key={profile.id}
-                className={`flex flex-col justify-between transition-all ${
-                  isActive ? 'border-border' : 'border-slate-300 dark:border-slate-800 opacity-80 bg-muted/10'
-                }`}
-              >
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <CardTitle className="text-base font-semibold">{profile.fullName}</CardTitle>
-                      <CardDescription className="text-xs">
-                        Contact: {profile.emergencyContactName} ({profile.emergencyContactPhone})
-                      </CardDescription>
-                    </div>
-                    <Badge variant={profile.qrStatus} />
-                  </div>
-                </CardHeader>
-
-                <CardContent className="space-y-4">
-                  <div className="flex flex-col sm:flex-row items-center gap-4 bg-muted/30 p-4 rounded-xl border border-border">
-                    {/* QR Code Graphic */}
-                    <div className="p-2.5 bg-white rounded-xl shadow-xs border border-border flex items-center justify-center">
-                      <QRCodeSVG
-                        id={`qr-svg-${profile.id}`}
-                        value={publicUrl}
-                        size={130}
-                        level="H"
-                        includeMargin={false}
-                      />
-                    </div>
-
-                    {/* QR Details & Token Info */}
-                    <div className="space-y-2 text-xs w-full">
-                      <div>
-                        <span className="text-muted-foreground block font-medium">Public URL</span>
-                        <a
-                          href={publicUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-primary font-mono text-[11px] truncate block hover:underline"
-                          title={publicUrl}
-                        >
-                          {publicUrl}
-                        </a>
-                      </div>
-
-                      <div>
-                        <span className="text-muted-foreground block font-medium">Token ID</span>
-                        <span className="font-mono text-[10px] text-foreground bg-background px-2 py-0.5 rounded border border-border inline-block truncate max-w-[200px]">
-                          {profile.qrToken}
-                        </span>
-                      </div>
-
-                      <div className="pt-1 flex items-center gap-2">
-                        <Link to={`/s/${profile.qrToken}`} target="_blank" rel="noopener noreferrer">
-                          <Button size="sm" variant="outline" className="text-xs h-8">
-                            <ExternalLink className="w-3 h-3 mr-1 text-primary" />
-                            Test Scan Link
-                          </Button>
-                        </Link>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Instructions preview */}
-                  <div className="text-xs text-muted-foreground italic bg-muted/20 p-2.5 rounded-lg border border-border/50">
-                    Finder Instructions: &quot;{profile.assistanceInstructions}&quot;
-                  </div>
-                </CardContent>
-
-                {/* Action Buttons */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-6 py-3 bg-muted/10 mt-auto">
-                  <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-xs"
-                      onClick={() => handleDownloadQR(profile)}
-                      title="Download SVG vector file"
-                    >
-                      <Download className="w-3.5 h-3.5 mr-1" />
-                      Download SVG
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-xs"
-                      onClick={() => setSelectedForPrint(profile)}
-                      title="Print bracelet / wallet card"
-                    >
-                      <Printer className="w-3.5 h-3.5 mr-1" />
-                      Print Card
-                    </Button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => handleGenerateReplacement(profile)}
-                      title="Generate new replacement token if bracelet was lost"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5 mr-1" />
-                      Replace Token
-                    </Button>
-
-                    <Button
-                      size="sm"
-                      variant={isActive ? 'destructive' : 'secondary'}
-                      className="text-xs"
-                      onClick={() => handleToggleStatus(profile)}
-                    >
-                      <Power className="w-3.5 h-3.5 mr-1" />
-                      {isActive ? 'Deactivate' : 'Activate'}
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            )
-          })}
+          {filteredProfiles.map((profile) => (
+            <QrCard
+              key={profile.id}
+              profile={profile}
+              onPrint={(p) => setSelectedForPrint(p)}
+              onRevoke={(p) => setSelectedForRevoke(p)}
+              onToggleStatus={handleToggleStatus}
+              onNotify={(msg) => notify(msg)}
+            />
+          ))}
         </div>
       )}
 
       {/* Printable ID Card Modal */}
-      {selectedForPrint && (
-        <Modal
-          isOpen={Boolean(selectedForPrint)}
-          onClose={() => setSelectedForPrint(null)}
-          title={`Print Identification Card - ${selectedForPrint.fullName}`}
-          description="Printable identification card suitable for wristbands, wallet cards, or bag tags."
-          maxWidth="lg"
-        >
-          <div className="space-y-4">
-            {/* Printable Card Area */}
-            <div
-              ref={printAreaRef}
-              className="p-6 bg-white text-slate-900 rounded-2xl border-2 border-slate-900 shadow-md max-w-sm mx-auto space-y-4 font-sans"
-            >
-              {/* Header */}
-              <div className="flex items-center justify-between border-b-2 border-slate-900 pb-3">
-                <div>
-                  <h3 className="font-extrabold text-lg tracking-tight uppercase text-blue-900">
-                    SafeTrack Emergency ID
-                  </h3>
-                  <p className="text-[10px] text-slate-600 font-semibold tracking-wide">
-                    ELDERLY ASSISTANCE PROGRAM
-                  </p>
-                </div>
-                <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center font-bold text-xs">
-                  ST
-                </div>
-              </div>
+      <QrPrintModal
+        isOpen={Boolean(selectedForPrint)}
+        onClose={() => setSelectedForPrint(null)}
+        profile={selectedForPrint}
+      />
 
-              {/* QR Code and Info */}
-              <div className="flex items-center justify-center gap-4 py-2">
-                <div className="p-2 border border-slate-300 rounded-xl bg-white shadow-2xs">
-                  <QRCodeSVG
-                    value={`${window.location.origin}/s/${selectedForPrint.qrToken}`}
-                    size={110}
-                    level="H"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="font-black text-xl leading-tight text-slate-900">
-                    {selectedForPrint.fullName}
-                  </h4>
-                  <p className="text-xs font-bold text-red-600 uppercase tracking-wide">
-                    If found, please scan or call:
-                  </p>
-                  <p className="font-mono text-sm font-bold text-slate-900 flex items-center gap-1">
-                    <Phone className="w-3.5 h-3.5 text-blue-700" />
-                    {selectedForPrint.emergencyContactPhone}
-                  </p>
-                  <p className="text-[11px] text-slate-700 font-medium">
-                    Contact: {selectedForPrint.emergencyContactName}
-                  </p>
-                </div>
-              </div>
-
-              {/* Footer instruction */}
-              <div className="pt-2 border-t border-slate-200 text-center">
-                <p className="text-[10px] text-slate-600 font-semibold">
-                  Scan QR with any smartphone camera to share location and view emergency instructions.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <Button variant="outline" size="sm" onClick={() => setSelectedForPrint(null)}>
-                Close
-              </Button>
-              <Button variant="primary" size="sm" onClick={handlePrint}>
-                <Printer className="w-4 h-4 mr-1" />
-                Print Now
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
+      {/* Revoke & Replace Confirmation Modal */}
+      <QrRevokeModal
+        isOpen={Boolean(selectedForRevoke)}
+        onClose={() => setSelectedForRevoke(null)}
+        profile={selectedForRevoke}
+        onConfirmRevoke={handleConfirmRevoke}
+      />
     </div>
   )
 }
