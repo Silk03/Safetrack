@@ -48,7 +48,7 @@ test.describe('QR Bracelet Management', () => {
       await expect(page.getByText(/SafeTrack Senior Emergency Handout/i)).toBeVisible()
 
       // Close modal
-      await page.getByRole('button', { name: /Close/i }).click()
+      await page.getByRole('button', { name: 'Close', exact: true }).click()
       await expect(page.getByRole('heading', { name: /Print Emergency ID/i })).not.toBeVisible()
     }
   })

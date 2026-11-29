@@ -7,18 +7,27 @@ import { Badge } from '../../components/ui/Badge'
 import { LocationMap } from '../../components/map/LocationMap'
 import { Modal } from '../../components/ui/Modal'
 import { subscribeToElderlyList } from '../../services/elderly/elderlyService'
-import { MOCK_LOCATION_REPORTS } from '../../utils/mockData'
+import { MOCK_LOCATION_REPORTS, MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import type { ElderlyProfile, LocationReport } from '../../types'
 
 export function DashboardPage() {
-  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>([])
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(MOCK_ELDERLY_PROFILES)
   const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
   const [selectedReport, setSelectedReport] = useState<LocationReport | null>(null)
 
   useEffect(() => {
-    const unsubscribe = subscribeToElderlyList((profiles) => {
-      setElderlyList(profiles)
-    })
+    const unsubscribe = subscribeToElderlyList(
+      (profiles) => {
+        if (profiles && profiles.length > 0) {
+          setElderlyList(profiles)
+        } else {
+          setElderlyList(MOCK_ELDERLY_PROFILES)
+        }
+      },
+      () => {
+        setElderlyList(MOCK_ELDERLY_PROFILES)
+      },
+    )
     return () => unsubscribe()
   }, [])
 

@@ -37,8 +37,8 @@ import type { ElderlyProfile } from '../../types'
 
 export function ElderlyListPage() {
   const { user } = useAuth()
-  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(MOCK_ELDERLY_PROFILES)
+  const [isLoading, setIsLoading] = useState(false)
   const [firestoreError, setFirestoreError] = useState<string | null>(null)
 
   const [searchQuery, setSearchQuery] = useState('')

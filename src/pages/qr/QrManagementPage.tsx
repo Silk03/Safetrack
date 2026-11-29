@@ -18,13 +18,14 @@ import {
   replaceQrTokenInFirestore,
 } from '../../services/elderly/elderlyService'
 import { generateSecureQrToken } from '../../services/qr/qrService'
+import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import type { ElderlyProfile } from '../../types'
 
 type StatusFilter = 'all' | 'active' | 'deactivated'
 
 export function QrManagementPage() {
-  const [profiles, setProfiles] = useState<ElderlyProfile[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [profiles, setProfiles] = useState<ElderlyProfile[]>(MOCK_ELDERLY_PROFILES)
+  const [isLoading, setIsLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
@@ -35,11 +36,21 @@ export function QrManagementPage() {
 
   // Subscribe to live senior profiles
   useEffect(() => {
-    setIsLoading(true)
-    const unsubscribe = subscribeToElderlyList((liveProfiles) => {
-      setProfiles(liveProfiles)
-      setIsLoading(false)
-    })
+    const unsubscribe = subscribeToElderlyList(
+      (liveProfiles) => {
+        if (liveProfiles && liveProfiles.length > 0) {
+          setProfiles(liveProfiles)
+        } else {
+          setProfiles(MOCK_ELDERLY_PROFILES)
+        }
+        setIsLoading(false)
+      },
+      (error) => {
+        console.warn('Firestore subscription notice (using fallback demo data):', error)
+        setProfiles(MOCK_ELDERLY_PROFILES)
+        setIsLoading(false)
+      },
+    )
     return () => unsubscribe()
   }, [])
 

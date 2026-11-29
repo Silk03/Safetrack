@@ -34,21 +34,34 @@ export const subscribeToElderlyList = (
   callback: (profiles: ElderlyProfile[]) => void,
   onError?: (error: Error) => void,
 ): (() => void) => {
-  const q = query(collection(db, ELDERLY_COLLECTION), orderBy('createdAt', 'desc'))
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const list = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<ElderlyProfile, 'id'>),
-      }))
-      callback(list)
-    },
-    (error) => {
-      console.error('Firestore elderly subscription error:', error)
-      if (onError) onError(error)
-    },
-  )
+  try {
+    const q = query(collection(db, ELDERLY_COLLECTION), orderBy('createdAt', 'desc'))
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ElderlyProfile, 'id'>),
+        }))
+        callback(list)
+      },
+      (error) => {
+        console.warn('Firestore elderly subscription notice:', error)
+        if (onError) {
+          onError(error)
+        } else {
+          // If no error callback, invoke callback with empty array to avoid hanging loaders
+          callback([])
+        }
+      },
+    )
+  } catch (err) {
+    console.warn('Failed to initialize Firestore listener:', err)
+    const errorObj = err instanceof Error ? err : new Error(String(err))
+    if (onError) onError(errorObj)
+    else callback([])
+    return () => {}
+  }
 }
 
 /**

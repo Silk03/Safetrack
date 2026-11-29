@@ -38,13 +38,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return
     }
 
+    // Fallback safety timeout so app never hangs on verifying session
+    const timer = setTimeout(() => {
+      setLoading(false)
+    }, 2000)
+
     // Subscribe to real Firebase Auth state changes
     const unsubscribe = subscribeToAuthChanges((currentUser) => {
+      clearTimeout(timer)
       setUser(currentUser)
       setLoading(false)
     })
 
-    return () => unsubscribe()
+    return () => {
+      clearTimeout(timer)
+      unsubscribe()
+    }
   }, [])
 
   const login = async (email: string, pass: string): Promise<boolean> => {
