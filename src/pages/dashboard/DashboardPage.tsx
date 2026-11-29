@@ -1,0 +1,332 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Users, QrCode, MapPin, AlertCircle, PlusCircle, ArrowUpRight, Clock, ShieldAlert } from 'lucide-react'
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
+import { Button } from '../../components/ui/Button'
+import { Badge } from '../../components/ui/Badge'
+import { LocationMap } from '../../components/map/LocationMap'
+import { Modal } from '../../components/ui/Modal'
+import { MOCK_ELDERLY_PROFILES, MOCK_LOCATION_REPORTS } from '../../utils/mockData'
+import type { LocationReport } from '../../types'
+
+export function DashboardPage() {
+  const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
+  const [selectedReport, setSelectedReport] = useState<LocationReport | null>(null)
+
+  const elderlyList = MOCK_ELDERLY_PROFILES
+  const activeQrCount = elderlyList.filter((e) => e.qrStatus === 'active').length
+  const pendingReports = reports.filter((r) => r.status === 'pending')
+
+  const handleUpdateStatus = (reportId: string, newStatus: 'contacted' | 'resolved') => {
+    setReports((prev) =>
+      prev.map((r) =>
+        r.id === reportId
+          ? {
+              ...r,
+              status: newStatus,
+              resolvedAt: newStatus === 'resolved' ? new Date().toISOString() : r.resolvedAt,
+            }
+          : r,
+      ),
+    )
+    if (selectedReport && selectedReport.id === reportId) {
+      setSelectedReport((prev) => (prev ? { ...prev, status: newStatus } : null))
+    }
+  }
+
+  return (
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Top Banner: Greeting & Quick Status */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-border">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Caregiver Dashboard</h1>
+          <p className="text-sm text-muted-foreground">
+            Monitor registered seniors, manage emergency QR bracelets, and review incoming location reports.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link to="/elderly">
+            <Button variant="primary" size="md">
+              <PlusCircle className="w-4 h-4" />
+              Register Elderly
+            </Button>
+          </Link>
+          <Link to="/reports">
+            <Button variant="outline" size="md">
+              <MapPin className="w-4 h-4 text-primary" />
+              Live Map
+            </Button>
+          </Link>
+        </div>
+      </div>
+
+      {/* Urgent Attention Alert Banner */}
+      {pendingReports.length > 0 && (
+        <div className="rounded-xl border border-red-300 bg-red-50/90 dark:bg-red-950/40 p-4 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-red-100 dark:bg-red-900/60 text-red-700 dark:text-red-300 mt-0.5">
+              <ShieldAlert className="w-5 h-5 animate-pulse" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-sm font-bold text-red-900 dark:text-red-200">
+                Action Required: {pendingReports.length} Elderly Found Report Pending
+              </h3>
+              <p className="text-xs text-red-800 dark:text-red-300 mt-1 leading-relaxed">
+                A member of the public reported locating{' '}
+                <strong>{pendingReports.map((r) => r.elderlyName).join(', ')}</strong>. Please review their location
+                and contact the finder or responders immediately.
+              </p>
+              <div className="mt-3 flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => setSelectedReport(pendingReports[0])}
+                >
+                  View Urgent Report
+                </Button>
+                <Link to="/reports">
+                  <Button size="sm" variant="outline" className="bg-white/80 dark:bg-red-950">
+                    See All Reports
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Overview Metric Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Total Registered Elderly */}
+        <Card className="hover:shadow-md transition-shadow">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardDescription className="text-xs font-semibold uppercase tracking-wider">
+              Registered Seniors
+            </CardDescription>
+            <div className="p-2 rounded-lg bg-primary/10 text-primary">
+              <Users className="w-4 h-4" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-foreground">{elderlyList.length}</div>
+            <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
+              <span className="text-emerald-600 font-medium font-mono">100%</span> profiles verified
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* Active QR Bracelets */}
+        <Card className="hover:shadow-md transition-shadow">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardDescription className="text-xs font-semibold uppercase tracking-wider">
+              Active QR Bracelets
+            </CardDescription>
+            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <QrCode className="w-4 h-4" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-foreground">{activeQrCount}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {elderlyList.length - activeQrCount} deactivated or pending
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* Total Location Reports */}
+        <Card className="hover:shadow-md transition-shadow">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardDescription className="text-xs font-semibold uppercase tracking-wider">
+              Total Reports
+            </CardDescription>
+            <div className="p-2 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+              <MapPin className="w-4 h-4" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-foreground">{reports.length}</div>
+            <p className="text-xs text-muted-foreground mt-1">Found location submissions</p>
+          </CardContent>
+        </Card>
+
+        {/* Pending Alerts */}
+        <Card
+          className={`hover:shadow-md transition-shadow ${
+            pendingReports.length > 0 ? 'border-red-300 dark:border-red-900 bg-red-50/20' : ''
+          }`}
+        >
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardDescription className="text-xs font-semibold uppercase tracking-wider">
+              Pending Alerts
+            </CardDescription>
+            <div className="p-2 rounded-lg bg-destructive/10 text-destructive">
+              <AlertCircle className="w-4 h-4" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-destructive">{pendingReports.length}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {pendingReports.length === 0 ? 'No unresolved alerts' : 'Requires immediate response'}
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Main Grid: Interactive Map + Recent Reports Feed */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left Column: Interactive Map Overview (7 cols) */}
+        <div className="lg:col-span-7 space-y-4">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <div>
+                <CardTitle className="text-base">Found Locations Map</CardTitle>
+                <CardDescription className="text-xs">
+                  Real-time pins from finder location reports across Bulacan & nearby areas.
+                </CardDescription>
+              </div>
+              <Link
+                to="/reports"
+                className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
+              >
+                Expand View <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+            </CardHeader>
+            <CardContent>
+              <LocationMap
+                reports={reports}
+                selectedReportId={selectedReport?.id}
+                onSelectReport={(r) => setSelectedReport(r)}
+                height="360px"
+              />
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Right Column: Recent Reports Feed (5 cols) */}
+        <div className="lg:col-span-5 space-y-4">
+          <Card className="h-full flex flex-col">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <div>
+                <CardTitle className="text-base">Recent Location Reports</CardTitle>
+                <CardDescription className="text-xs">Latest submissions from public finders</CardDescription>
+              </div>
+              <Badge variant="neutral" className="text-[10px]">
+                Mock Preview
+              </Badge>
+            </CardHeader>
+            <CardContent className="flex-1 space-y-3 overflow-y-auto max-h-[400px]">
+              {reports.map((report) => (
+                <div
+                  key={report.id}
+                  onClick={() => setSelectedReport(report)}
+                  className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
+                    selectedReport?.id === report.id
+                      ? 'border-primary bg-primary/5 shadow-xs'
+                      : 'border-border bg-card hover:bg-muted/40'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 mb-1.5">
+                    <span className="font-semibold text-sm text-foreground">{report.elderlyName}</span>
+                    <Badge variant={report.status} />
+                  </div>
+                  <p className="text-xs text-muted-foreground line-clamp-2 mb-2 italic">
+                    {report.finderMessage ? `"${report.finderMessage}"` : 'No message included'}
+                  </p>
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border/50">
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      {new Date(report.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    <span className="font-mono text-[10px]">
+                      {report.latitude.toFixed(4)}, {report.longitude.toFixed(4)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* Report Detail Modal */}
+      {selectedReport && (
+        <Modal
+          isOpen={Boolean(selectedReport)}
+          onClose={() => setSelectedReport(null)}
+          title={`Location Report: ${selectedReport.elderlyName}`}
+          description={`Report ID: ${selectedReport.id} • Submitted at ${new Date(
+            selectedReport.createdAt,
+          ).toLocaleString()}`}
+          maxWidth="lg"
+        >
+          <div className="space-y-4">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-muted/40 border border-border">
+              <span className="text-xs font-medium text-muted-foreground">Current Status:</span>
+              <Badge variant={selectedReport.status} />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-muted-foreground block mb-1">
+                Finder&apos;s Message:
+              </label>
+              <div className="p-3 rounded-lg border border-border bg-card text-sm text-foreground italic">
+                {selectedReport.finderMessage || 'No message provided by the finder.'}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-2.5 rounded-lg border border-border bg-card">
+                <span className="text-muted-foreground block">GPS Coordinates</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {selectedReport.latitude.toFixed(5)}, {selectedReport.longitude.toFixed(5)}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg border border-border bg-card">
+                <span className="text-muted-foreground block">GPS Accuracy</span>
+                <span className="font-semibold text-foreground">
+                  ~{selectedReport.accuracy || 10} meters
+                </span>
+              </div>
+            </div>
+
+            {/* Quick Status Action Buttons */}
+            <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2">
+              <a
+                href={`https://www.google.com/maps?q=${selectedReport.latitude},${selectedReport.longitude}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
+              >
+                Open in Google Maps <ArrowUpRight className="w-3.5 h-3.5" />
+              </a>
+
+              <div className="flex items-center gap-2">
+                {selectedReport.status === 'pending' && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => handleUpdateStatus(selectedReport.id, 'contacted')}
+                  >
+                    Mark as Contacted
+                  </Button>
+                )}
+                {selectedReport.status !== 'resolved' && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => handleUpdateStatus(selectedReport.id, 'resolved')}
+                  >
+                    Mark as Resolved
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
