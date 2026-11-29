@@ -14,6 +14,7 @@ import { Button } from '../ui/Button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../ui/Card'
 import { Badge } from '../ui/Badge'
 import { downloadSvg, downloadPng } from '../../utils/qrExport'
+import { getEffectivePublicUrl } from '../../services/qr/qrService'
 import type { ElderlyProfile } from '../../types'
 
 interface QrCardProps {
@@ -34,7 +35,7 @@ export function QrCard({
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [isTogglingStatus, setIsTogglingStatus] = useState(false)
 
-  const publicUrl = `${window.location.origin}/s/${profile.qrToken}`
+  const publicUrl = getEffectivePublicUrl(profile.qrToken)
   const isActive = profile.qrStatus === 'active'
   const svgId = `qr-svg-${profile.id}`
 

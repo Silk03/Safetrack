@@ -24,3 +24,27 @@ export const generateSecureQrToken = (): string => {
   const timePart = Date.now().toString(36)
   return `st-tok-${randomPart}-${timePart}`
 }
+
+/**
+ * Resolves the public scan URL for a given QR token.
+ * If running on localhost in development, substitutes the local Wi-Fi IP
+ * (192.168.100.69) so smartphone camera scans over Wi-Fi can connect directly to this PC.
+ */
+export const getEffectivePublicUrl = (qrToken: string): string => {
+  // If explicitly configured in environment:
+  const envUrl = import.meta.env.VITE_PUBLIC_APP_URL
+  if (envUrl) {
+    return `${envUrl.replace(/\/$/, '')}/s/${qrToken}`
+  }
+
+  if (typeof window !== 'undefined') {
+    // If browsing on localhost, use local Wi-Fi network IP so mobile phone scans work
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+      const port = window.location.port ? `:${window.location.port}` : ':5173'
+      return `http://192.168.100.69${port}/s/${qrToken}`
+    }
+    return `${window.location.origin}/s/${qrToken}`
+  }
+
+  return `https://safetrack-2e32f.web.app/s/${qrToken}`
+}

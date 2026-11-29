@@ -6,6 +6,8 @@ import {
   AlertCircle,
   ShieldCheck,
   ShieldAlert,
+  Smartphone,
+  Wifi,
 } from 'lucide-react'
 import { Input } from '../../components/ui/Input'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -125,6 +127,21 @@ export function QrManagementPage() {
               <span>{deactivatedCount} Deactivated</span>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Local Wi-Fi Mobile Scanning Notice */}
+      <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-primary">
+        <div className="flex items-center gap-2">
+          <Smartphone className="w-4 h-4 shrink-0" />
+          <span>
+            <strong>Phone Camera Scanning Enabled:</strong> QR codes now encode your local Wi-Fi IP (
+            <span className="font-mono font-bold">192.168.100.69</span>) so smartphones on your Wi-Fi can scan and open the finder page immediately.
+          </span>
+        </div>
+        <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+          <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+          <span>LAN Wi-Fi</span>
         </div>
       </div>
 

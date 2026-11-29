@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { Printer, CreditCard, Watch, FileText, Phone, AlertCircle, Shield } from 'lucide-react'
 import { Modal } from '../ui/Modal'
 import { Button } from '../ui/Button'
+import { getEffectivePublicUrl } from '../../services/qr/qrService'
 import type { ElderlyProfile } from '../../types'
 
 type PrintFormat = 'wallet' | 'wristband' | 'sheet'
@@ -19,7 +20,7 @@ export function QrPrintModal({ isOpen, onClose, profile }: QrPrintModalProps) {
 
   if (!profile) return null
 
-  const publicScanUrl = `${window.location.origin}/s/${profile.qrToken}`
+  const publicScanUrl = getEffectivePublicUrl(profile.qrToken)
 
   const handlePrint = () => {
     window.print()
