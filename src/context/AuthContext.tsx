@@ -1,58 +1,100 @@
 import React, { createContext, useContext, useState, useEffect } from 'react'
 import type { CaregiverUser } from '../types'
+import {
+  loginWithFirebase,
+  registerCaregiverWithFirebase,
+  logoutWithFirebase,
+  subscribeToAuthChanges,
+} from '../services/firebase/authService'
 
 interface AuthContextType {
   user: CaregiverUser | null
   loading: boolean
   login: (email: string, pass: string) => Promise<boolean>
-  logout: () => void
+  registerAccount: (email: string, pass: string, name: string) => Promise<boolean>
+  logout: () => Promise<void>
+  loginDemo: () => void
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 const DEMO_CAREGIVER: CaregiverUser = {
-  uid: 'caregiver-demo-01',
+  uid: 'demo-caregiver-01',
   email: 'caregiver@safetrack.org',
-  displayName: 'Maria Santos',
+  displayName: 'Maria Santos (Demo)',
   role: 'caregiver',
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  // Phase 1: Default to authenticated demo caregiver for immediate previewing
-  const [user, setUser] = useState<CaregiverUser | null>(() => {
-    const saved = localStorage.getItem('safetrack_auth_mock')
-    return saved ? JSON.parse(saved) : DEMO_CAREGIVER
-  })
-  const [loading, setLoading] = useState(false)
+  const [user, setUser] = useState<CaregiverUser | null>(null)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (user) {
-      localStorage.setItem('safetrack_auth_mock', JSON.stringify(user))
-    } else {
-      localStorage.removeItem('safetrack_auth_mock')
+    // Check if demo user is active in localStorage
+    const demoSession = localStorage.getItem('safetrack_demo_session')
+    if (demoSession === 'true') {
+      setUser(DEMO_CAREGIVER)
+      setLoading(false)
+      return
     }
-  }, [user])
 
-  const login = async (email: string, _pass: string): Promise<boolean> => {
+    // Subscribe to real Firebase Auth state changes
+    const unsubscribe = subscribeToAuthChanges((currentUser) => {
+      setUser(currentUser)
+      setLoading(false)
+    })
+
+    return () => unsubscribe()
+  }, [])
+
+  const login = async (email: string, pass: string): Promise<boolean> => {
     setLoading(true)
-    // Simulate brief network delay
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    const authenticatedUser: CaregiverUser = {
-      uid: 'caregiver-demo-01',
-      email: email || 'caregiver@safetrack.org',
-      displayName: 'Maria Santos',
-      role: 'caregiver',
+    try {
+      localStorage.removeItem('safetrack_demo_session')
+      const loggedUser = await loginWithFirebase(email, pass)
+      setUser(loggedUser)
+      setLoading(false)
+      return true
+    } catch (error) {
+      setLoading(false)
+      throw error
     }
-    setUser(authenticatedUser)
-    setLoading(false)
-    return true
   }
 
-  const logout = () => {
+  const registerAccount = async (email: string, pass: string, name: string): Promise<boolean> => {
+    setLoading(true)
+    try {
+      localStorage.removeItem('safetrack_demo_session')
+      const newUser = await registerCaregiverWithFirebase(email, pass, name)
+      setUser(newUser)
+      setLoading(false)
+      return true
+    } catch (error) {
+      setLoading(false)
+      throw error
+    }
+  }
+
+  const logout = async (): Promise<void> => {
+    localStorage.removeItem('safetrack_demo_session')
+    try {
+      await logoutWithFirebase()
+    } catch {
+      // Clean up local state regardless
+    }
     setUser(null)
   }
 
-  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>
+  const loginDemo = () => {
+    localStorage.setItem('safetrack_demo_session', 'true')
+    setUser(DEMO_CAREGIVER)
+  }
+
+  return (
+    <AuthContext.Provider value={{ user, loading, login, registerAccount, logout, loginDemo }}>
+      {children}
+    </AuthContext.Provider>
+  )
 }
 
 export function useAuth() {

@@ -1,15 +1,26 @@
 import { NavLink } from 'react-router-dom'
 import { Shield, LayoutDashboard, Users, QrCode, MapPin, ExternalLink, LogOut } from 'lucide-react'
 import { cn } from '../../utils/cn'
+import type { CaregiverUser } from '../../types'
 
 interface SidebarProps {
   isOpen: boolean
   onClose: () => void
   pendingReportsCount?: number
   onLogout?: () => void
+  user?: CaregiverUser | null
 }
 
-export function Sidebar({ isOpen, onClose, pendingReportsCount = 1, onLogout }: SidebarProps) {
+export function Sidebar({ isOpen, onClose, pendingReportsCount = 1, onLogout, user }: SidebarProps) {
+  const displayName = user?.displayName || 'Caregiver'
+  const email = user?.email || 'caregiver@safetrack.org'
+  const initials = displayName
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase() || 'CG'
+
   const navItems = [
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/elderly', label: 'Elderly Registry', icon: Users },
@@ -107,11 +118,11 @@ export function Sidebar({ isOpen, onClose, pendingReportsCount = 1, onLogout }: 
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/20 text-primary font-bold text-xs">
-                MC
+                {initials}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-foreground">Maria Santos</p>
-                <p className="truncate text-[10px] text-muted-foreground">Caregiver / Admin</p>
+                <p className="truncate text-xs font-semibold text-foreground">{displayName}</p>
+                <p className="truncate text-[10px] text-muted-foreground">{email}</p>
               </div>
             </div>
             <button

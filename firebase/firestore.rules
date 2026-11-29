@@ -1,0 +1,51 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // 1. Caregiver Profiles: Private to authenticated caregiver
+    match /caregivers/{caregiverId} {
+      allow read, write: if isOwner(caregiverId);
+    }
+
+    // 2. Elderly Records: STRICTLY CONFIDENTIAL
+    // Contains home addresses, medical details, full history.
+    // NEVER accessible by public finders.
+    match /elderly/{elderlyId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // 3. Public QR Projection (Looked up by unguessable qrToken)
+    // Only contains public assistance data (name, phone, instructions).
+    // Public finders can read by exact token. Caregivers can manage.
+    match /public_profiles/{qrToken} {
+      allow get: if true;
+      allow list: if isAuthenticated();
+      allow write: if isAuthenticated();
+    }
+
+    // 4. Found Location Reports
+    // Public finders can submit a location report (create only, validated fields).
+    // Cannot modify or delete reports.
+    // Caregivers can read all reports and update status (contacted, resolved).
+    match /location_reports/{reportId} {
+      // Finders can submit a new location report with valid coordinates and pending status
+      allow create: if request.resource.data.keys().hasAll(['qrToken', 'latitude', 'longitude', 'status', 'createdAt'])
+                    && request.resource.data.status == 'pending'
+                    && request.resource.data.latitude is number
+                    && request.resource.data.longitude is number
+                    && request.resource.data.qrToken is string;
+
+      // Only authenticated caregivers can read, update status, or delete reports
+      allow read, update, delete: if isAuthenticated();
+    }
+  }
+}
