@@ -3,11 +3,10 @@ import {
   doc,
   getDocs,
   getDoc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
+  writeBatch,
   query,
   orderBy,
+  onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore'
 import { db } from '../firebase/firebase'
@@ -16,6 +15,9 @@ import type { ElderlyProfile, PublicElderlyView, QrStatus } from '../../types'
 const ELDERLY_COLLECTION = 'elderly'
 const PUBLIC_COLLECTION = 'public_profiles'
 
+/**
+ * Fetch all elderly profiles once
+ */
 export const getElderlyList = async (): Promise<ElderlyProfile[]> => {
   const q = query(collection(db, ELDERLY_COLLECTION), orderBy('createdAt', 'desc'))
   const snapshot = await getDocs(q)
@@ -25,6 +27,33 @@ export const getElderlyList = async (): Promise<ElderlyProfile[]> => {
   }))
 }
 
+/**
+ * Real-time listener for elderly profiles collection
+ */
+export const subscribeToElderlyList = (
+  callback: (profiles: ElderlyProfile[]) => void,
+  onError?: (error: Error) => void,
+): (() => void) => {
+  const q = query(collection(db, ELDERLY_COLLECTION), orderBy('createdAt', 'desc'))
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<ElderlyProfile, 'id'>),
+      }))
+      callback(list)
+    },
+    (error) => {
+      console.error('Firestore elderly subscription error:', error)
+      if (onError) onError(error)
+    },
+  )
+}
+
+/**
+ * Fetch single elderly profile by ID
+ */
 export const getElderlyById = async (id: string): Promise<ElderlyProfile | null> => {
   const docRef = doc(db, ELDERLY_COLLECTION, id)
   const snapshot = await getDoc(docRef)
@@ -32,9 +61,13 @@ export const getElderlyById = async (id: string): Promise<ElderlyProfile | null>
   return { id: snapshot.id, ...(snapshot.data() as Omit<ElderlyProfile, 'id'>) }
 }
 
+/**
+ * Atomically create private profile in /elderly AND public projection in /public_profiles/{qrToken}
+ */
 export const createElderlyProfile = async (
   profileData: Omit<ElderlyProfile, 'id' | 'createdAt' | 'updatedAt'>,
 ): Promise<ElderlyProfile> => {
+  const batch = writeBatch(db)
   const newDocRef = doc(collection(db, ELDERLY_COLLECTION))
   const now = new Date().toISOString()
 
@@ -45,42 +78,51 @@ export const createElderlyProfile = async (
     updatedAt: now,
   }
 
-  // 1. Save confidential profile to private collection
-  await setDoc(newDocRef, {
+  // 1. Private record
+  batch.set(newDocRef, {
     ...fullProfile,
     _serverTimestamp: serverTimestamp(),
   })
 
-  // 2. Save public projection to public_profiles keyed by qrToken
+  // 2. Sanitized public projection keyed by unguessable qrToken
   const publicData: PublicElderlyView = {
     fullName: fullProfile.fullName,
-    photoUrl: fullProfile.photoUrl,
+    photoUrl: fullProfile.photoUrl || '',
     emergencyContactName: fullProfile.emergencyContactName,
     emergencyContactPhone: fullProfile.emergencyContactPhone,
     assistanceInstructions: fullProfile.assistanceInstructions,
     qrStatus: fullProfile.qrStatus,
   }
-  await setDoc(doc(db, PUBLIC_COLLECTION, fullProfile.qrToken), publicData)
+  const publicDocRef = doc(db, PUBLIC_COLLECTION, fullProfile.qrToken)
+  batch.set(publicDocRef, publicData)
+
+  // Commit both writes atomically
+  await batch.commit()
 
   return fullProfile
 }
 
+/**
+ * Update elderly profile and synchronize changed public fields
+ */
 export const updateElderlyProfile = async (
   id: string,
   updates: Partial<ElderlyProfile>,
   currentQrToken?: string,
 ): Promise<void> => {
+  const batch = writeBatch(db)
   const docRef = doc(db, ELDERLY_COLLECTION, id)
   const now = new Date().toISOString()
 
-  await updateDoc(docRef, {
+  batch.update(docRef, {
     ...updates,
     updatedAt: now,
   })
 
-  // If public fields or token changed, sync to public_profiles
+  // Synchronize public fields if token is available
   const token = updates.qrToken || currentQrToken
   if (token) {
+    const publicDocRef = doc(db, PUBLIC_COLLECTION, token)
     const publicUpdates: Partial<PublicElderlyView> = {}
     if (updates.fullName !== undefined) publicUpdates.fullName = updates.fullName
     if (updates.photoUrl !== undefined) publicUpdates.photoUrl = updates.photoUrl
@@ -93,67 +135,85 @@ export const updateElderlyProfile = async (
     if (updates.qrStatus !== undefined) publicUpdates.qrStatus = updates.qrStatus
 
     if (Object.keys(publicUpdates).length > 0) {
-      await updateDoc(doc(db, PUBLIC_COLLECTION, token), publicUpdates)
+      batch.update(publicDocRef, publicUpdates)
     }
   }
+
+  await batch.commit()
 }
 
+/**
+ * Toggle or update QR status atomically across private and public documents
+ */
 export const updateQrStatusInFirestore = async (
   elderlyId: string,
   qrToken: string,
   newStatus: QrStatus,
 ): Promise<void> => {
+  const batch = writeBatch(db)
   const now = new Date().toISOString()
-  await updateDoc(doc(db, ELDERLY_COLLECTION, elderlyId), {
+
+  batch.update(doc(db, ELDERLY_COLLECTION, elderlyId), {
     qrStatus: newStatus,
     updatedAt: now,
   })
-  await updateDoc(doc(db, PUBLIC_COLLECTION, qrToken), {
+  batch.update(doc(db, PUBLIC_COLLECTION, qrToken), {
     qrStatus: newStatus,
   })
+
+  await batch.commit()
 }
 
+/**
+ * Revoke old QR token and issue replacement token atomically
+ */
 export const replaceQrTokenInFirestore = async (
   elderlyId: string,
   oldToken: string,
   newToken: string,
   profile: ElderlyProfile,
 ): Promise<void> => {
+  const batch = writeBatch(db)
   const now = new Date().toISOString()
 
   // 1. Update private record
-  await updateDoc(doc(db, ELDERLY_COLLECTION, elderlyId), {
+  batch.update(doc(db, ELDERLY_COLLECTION, elderlyId), {
     qrToken: newToken,
     qrStatus: 'active',
     updatedAt: now,
   })
 
-  // 2. Mark old public token deactivated/revoked
+  // 2. Revoke old public token
   try {
-    await updateDoc(doc(db, PUBLIC_COLLECTION, oldToken), {
+    batch.update(doc(db, PUBLIC_COLLECTION, oldToken), {
       qrStatus: 'deactivated',
     })
   } catch {
-    // If old token didn't exist, proceed
+    // If old token didn't exist in public collection, proceed
   }
 
   // 3. Create new public projection
   const newPublicData: PublicElderlyView = {
     fullName: profile.fullName,
-    photoUrl: profile.photoUrl,
+    photoUrl: profile.photoUrl || '',
     emergencyContactName: profile.emergencyContactName,
     emergencyContactPhone: profile.emergencyContactPhone,
     assistanceInstructions: profile.assistanceInstructions,
     qrStatus: 'active',
   }
-  await setDoc(doc(db, PUBLIC_COLLECTION, newToken), newPublicData)
+  batch.set(doc(db, PUBLIC_COLLECTION, newToken), newPublicData)
+
+  await batch.commit()
 }
 
+/**
+ * Delete elderly profile and its associated public projection
+ */
 export const deleteElderlyProfile = async (id: string, qrToken: string): Promise<void> => {
-  await deleteDoc(doc(db, ELDERLY_COLLECTION, id))
-  try {
-    await deleteDoc(doc(db, PUBLIC_COLLECTION, qrToken))
-  } catch {
-    // Ignore if already absent
+  const batch = writeBatch(db)
+  batch.delete(doc(db, ELDERLY_COLLECTION, id))
+  if (qrToken) {
+    batch.delete(doc(db, PUBLIC_COLLECTION, qrToken))
   }
+  await batch.commit()
 }

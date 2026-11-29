@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { Users, QrCode, MapPin, AlertCircle, PlusCircle, ArrowUpRight, Clock, ShieldAlert } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
@@ -6,14 +6,22 @@ import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { LocationMap } from '../../components/map/LocationMap'
 import { Modal } from '../../components/ui/Modal'
-import { MOCK_ELDERLY_PROFILES, MOCK_LOCATION_REPORTS } from '../../utils/mockData'
-import type { LocationReport } from '../../types'
+import { subscribeToElderlyList } from '../../services/elderly/elderlyService'
+import { MOCK_LOCATION_REPORTS } from '../../utils/mockData'
+import type { ElderlyProfile, LocationReport } from '../../types'
 
 export function DashboardPage() {
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>([])
   const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
   const [selectedReport, setSelectedReport] = useState<LocationReport | null>(null)
 
-  const elderlyList = MOCK_ELDERLY_PROFILES
+  useEffect(() => {
+    const unsubscribe = subscribeToElderlyList((profiles) => {
+      setElderlyList(profiles)
+    })
+    return () => unsubscribe()
+  }, [])
+
   const activeQrCount = elderlyList.filter((e) => e.qrStatus === 'active').length
   const pendingReports = reports.filter((r) => r.status === 'pending')
 

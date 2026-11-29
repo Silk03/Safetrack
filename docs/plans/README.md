@@ -18,8 +18,8 @@ This directory contains the detailed, phased execution plan for **SafeTrack** â€
 |---|---|---|:---:|
 | **01** | [Foundation & UI Design](01-foundation-and-ui.md) | React, Vite, TS, Tailwind v4 semantic tokens, responsive layout, mock UI | **COMPLETED** |
 | **02** | [Firebase Authentication](02-firebase-authentication.md) | Firebase SDK setup, Auth service, login/registration, route guards | **COMPLETED** |
-| **03** | [Elderly Management](03-elderly-management.md) | Firestore CRUD, registration form, live search/filtering, profile modal | **UP NEXT** |
-| **04** | [QR Code Management](04-qr-code-management.md) | Dynamic SVG QR generation, download, print cards, token replacement | Pending |
+| **03** | [Elderly Management](03-elderly-management.md) | Firestore CRUD, registration form, live search/filtering, profile modal | **COMPLETED** |
+| **04** | [QR Code Management](04-qr-code-management.md) | Dynamic SVG QR generation, download, print cards, token replacement | **UP NEXT** |
 | **05** | [Public Finder Experience](05-public-finder-experience.md) | `/s/:token` route, sanitized DTO, emergency call link, GPS reporting | Pending |
 | **06** | [Location Reports & Live Map](06-location-reports-and-map.md) | Firestore report listener, Leaflet map markers, status updates | Pending |
 | **07** | [Testing & Security Review](07-testing-and-security.md) | Rules validation, mobile camera scan tests, privacy & WCAG AA audit | Pending |

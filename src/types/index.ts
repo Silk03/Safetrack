@@ -3,6 +3,7 @@ export type ReportStatus = 'pending' | 'contacted' | 'resolved'
 
 export interface ElderlyProfile {
   id: string
+  caregiverId?: string
   fullName: string
   dateOfBirth: string
   gender: 'Male' | 'Female' | 'Other'
