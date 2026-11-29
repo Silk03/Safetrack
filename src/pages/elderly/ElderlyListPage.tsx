@@ -526,8 +526,9 @@ export function ElderlyListPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Gender *</label>
+              <label htmlFor="register-gender" className="block text-sm font-medium text-foreground mb-1.5">Gender *</label>
               <select
+                id="register-gender"
                 className="flex min-h-[44px] w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 {...registerField('gender')}
               >
@@ -636,8 +637,9 @@ export function ElderlyListPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-foreground mb-1.5">Gender *</label>
+                <label htmlFor="edit-gender" className="block text-sm font-medium text-foreground mb-1.5">Gender *</label>
                 <select
+                  id="edit-gender"
                   className="flex min-h-[44px] w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   {...editField('gender')}
                 >

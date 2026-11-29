@@ -46,11 +46,11 @@ export function Modal({ isOpen, onClose, title, description, children, maxWidth 
     >
       <div
         className={cn(
-          'relative w-full rounded-2xl border border-border bg-card p-6 shadow-xl transition-all duration-200',
+          'relative w-full rounded-2xl border border-border bg-card p-6 shadow-xl transition-all duration-200 max-h-[90vh] flex flex-col',
           maxWidthClasses[maxWidth],
         )}
       >
-        <div className="flex items-start justify-between pb-4 border-b border-border">
+        <div className="flex items-start justify-between pb-4 border-b border-border shrink-0">
           <div>
             <h2 id="modal-title" className="text-lg font-bold text-foreground">
               {title}
@@ -66,7 +66,7 @@ export function Modal({ isOpen, onClose, title, description, children, maxWidth 
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="py-4">{children}</div>
+        <div className="py-4 overflow-y-auto flex-1">{children}</div>
       </div>
     </div>
   )
