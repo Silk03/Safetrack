@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom'
 import { Shield, LayoutDashboard, Users, QrCode, MapPin, ExternalLink, LogOut } from 'lucide-react'
 import { cn } from '../../utils/cn'
+import { ThemeToggle } from '../ui/ThemeToggle'
 import type { CaregiverUser } from '../../types'
 
 interface SidebarProps {
@@ -113,9 +114,14 @@ export function Sidebar({ isOpen, onClose, pendingReportsCount = 1, onLogout, us
           </NavLink>
         </div>
 
-        {/* Footer User Profile */}
-        <div className="border-t border-border p-4 bg-muted/20">
-          <div className="flex items-center justify-between">
+        {/* Footer User Profile & Theme */}
+        <div className="border-t border-border p-4 bg-muted/20 space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs text-muted-foreground font-medium">Appearance</span>
+            <ThemeToggle variant="pill" />
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-border/50">
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/20 text-primary font-bold text-xs">
                 {initials}

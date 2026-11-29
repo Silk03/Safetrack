@@ -4,6 +4,7 @@ import { Shield, Lock, Mail, ArrowRight, UserCheck, UserPlus, Info } from 'lucid
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
+import { ThemeToggle } from '../../components/ui/ThemeToggle'
 import { useAuth } from '../../context/AuthContext'
 import { getAuthErrorMessage } from '../../services/firebase/authService'
 
@@ -66,7 +67,12 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
+    <div className="relative flex min-h-screen items-center justify-center p-4 bg-background transition-colors">
+      {/* Floating Theme Switcher */}
+      <div className="absolute top-4 right-4">
+        <ThemeToggle variant="pill" />
+      </div>
+
       <div className="w-full max-w-md space-y-6">
         {/* Brand Header */}
         <div className="text-center space-y-2">
