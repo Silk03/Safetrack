@@ -95,7 +95,7 @@ export function LoginPage() {
                 </CardTitle>
                 <CardDescription className="text-xs">
                   {isRegisterMode
-                    ? 'Create an authorized caregiver login in Firebase Auth.'
+                    ? 'Create an authorized caregiver login account.'
                     : 'Access your caregiver dashboard to manage seniors and alerts.'}
                 </CardDescription>
               </div>
@@ -220,8 +220,8 @@ export function LoginPage() {
           </CardContent>
         </Card>
 
-        <p className="text-center text-[11px] text-muted-foreground">
-          Connected to Firebase Project: <span className="font-mono font-medium">safetrack-2e32f</span>
+        <p className="text-center text-xs text-muted-foreground">
+          SafeTrack Confidential &bull; Secure Caregiver Portal
         </p>
       </div>
     </div>

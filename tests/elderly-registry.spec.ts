@@ -17,7 +17,7 @@ test.describe('Elderly Registry Management', () => {
 
     // Open Register Senior modal
     await page.getByRole('button', { name: /Register Senior/i }).first().click()
-    await expect(page.getByRole('heading', { name: /Register Senior in Cloud Firestore/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Register New Senior/i })).toBeVisible()
 
     // Check form fields
     await expect(page.getByLabel(/Full Name/i)).toBeVisible()

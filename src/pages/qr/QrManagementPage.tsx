@@ -10,7 +10,6 @@ import {
   ExternalLink,
   Phone,
   CheckCircle,
-  Database,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
@@ -48,7 +47,7 @@ export function QrManagementPage() {
     try {
       await updateQrStatusInFirestore(profile.id, profile.qrToken, nextStatus)
       setFeedbackMsg(
-        `QR Code for ${profile.fullName} is now ${nextStatus.toUpperCase()} in Firestore.`,
+        `QR Code for ${profile.fullName} is now ${nextStatus.toUpperCase()}.`,
       )
       setTimeout(() => setFeedbackMsg(''), 4500)
     } catch {
@@ -94,11 +93,8 @@ export function QrManagementPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-border">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
             QR Bracelet Management
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-semibold inline-flex items-center gap-1">
-              <Database className="w-3 h-3" /> Live Firestore
-            </span>
           </h1>
           <p className="text-sm text-muted-foreground">
             Generate, print, download, or revoke emergency QR identification codes for elderly bracelets.

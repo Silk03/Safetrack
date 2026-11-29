@@ -15,7 +15,6 @@ import {
   Edit2,
   Trash2,
   AlertCircle,
-  Database,
   Sparkles,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
@@ -99,7 +98,7 @@ export function ElderlyListPage() {
         setIsLoading(false)
       },
       (error) => {
-        setFirestoreError(error.message || 'Failed to sync with Firestore.')
+        setFirestoreError(error.message || 'Failed to sync elderly records.')
         setIsLoading(false)
       },
     )
@@ -167,11 +166,11 @@ export function ElderlyListPage() {
       setIsRegisterOpen(false)
       setNotification({
         type: 'success',
-        message: `Registered ${data.fullName} in Firestore. Emergency QR is now active.`,
+        message: `Registered ${data.fullName}. Emergency QR bracelet is now active.`,
       })
       setTimeout(() => setNotification(null), 4500)
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to save to Firestore.'
+      const errorMsg = err instanceof Error ? err.message : 'Failed to save senior record.'
       setNotification({ type: 'error', message: errorMsg })
     }
   }
@@ -203,7 +202,7 @@ export function ElderlyListPage() {
       })
       setTimeout(() => setNotification(null), 4500)
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to update in Firestore.'
+      const errorMsg = err instanceof Error ? err.message : 'Failed to update record.'
       setNotification({ type: 'error', message: errorMsg })
     }
   }
@@ -225,7 +224,7 @@ export function ElderlyListPage() {
     }
   }
 
-  // Quick Seed Sample Data to Firestore
+  // Quick Seed Sample Data
   const handleSeedSampleData = async () => {
     setIsSeeding(true)
     try {
@@ -247,11 +246,11 @@ export function ElderlyListPage() {
       }
       setNotification({
         type: 'success',
-        message: 'Successfully seeded 4 sample senior profiles to Cloud Firestore!',
+        message: 'Successfully loaded 4 sample senior profiles!',
       })
       setTimeout(() => setNotification(null), 4500)
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to seed sample seniors.'
+      const errorMsg = err instanceof Error ? err.message : 'Failed to load sample seniors.'
       setNotification({ type: 'error', message: errorMsg })
     } finally {
       setIsSeeding(false)
@@ -263,11 +262,8 @@ export function ElderlyListPage() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-border">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Elderly Registry
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-semibold inline-flex items-center gap-1">
-              <Database className="w-3 h-3" /> Live Firestore
-            </span>
           </h1>
           <p className="text-sm text-muted-foreground">
             Manage senior profiles, emergency contact records, and identification bracelets.
@@ -314,7 +310,7 @@ export function ElderlyListPage() {
       {firestoreError && (
         <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>Firestore Sync Warning: {firestoreError}</span>
+          <span>Sync Notice: {firestoreError}</span>
         </div>
       )}
 
@@ -389,7 +385,7 @@ export function ElderlyListPage() {
           description={
             searchQuery
               ? `No records match "${searchQuery}". Try clearing search filters.`
-              : 'Your Firestore registry is currently empty. Add your first senior or load starter samples.'
+              : 'Your elderly registry is currently empty. Add your first senior or load starter samples.'
           }
           actionLabel="Register First Senior"
           onAction={() => setIsRegisterOpen(true)}
@@ -504,7 +500,7 @@ export function ElderlyListPage() {
       <Modal
         isOpen={isRegisterOpen}
         onClose={() => setIsRegisterOpen(false)}
-        title="Register Senior in Cloud Firestore"
+        title="Register New Senior"
         description="Creates private caregiver record and generates a cryptographically secure public assistance QR code."
         maxWidth="lg"
       >
@@ -605,7 +601,7 @@ export function ElderlyListPage() {
               Cancel
             </Button>
             <Button type="submit" variant="primary" isLoading={isRegisterSubmitting}>
-              Save to Firestore & Generate QR
+              Save and Generate QR Bracelet
             </Button>
           </div>
         </form>
@@ -617,7 +613,7 @@ export function ElderlyListPage() {
           isOpen={Boolean(editingProfile)}
           onClose={() => setEditingProfile(null)}
           title={`Edit Profile: ${editingProfile.fullName}`}
-          description="Updates private record and synchronizes public assistance data in Firestore."
+          description="Updates private record and synchronizes public assistance data."
           maxWidth="lg"
         >
           <form onSubmit={handleEditSubmit(onEditSubmit)} className="space-y-4">
@@ -704,7 +700,7 @@ export function ElderlyListPage() {
                 Cancel
               </Button>
               <Button type="submit" variant="primary" isLoading={isEditSubmitting}>
-                Save Changes to Firestore
+                Save Changes
               </Button>
             </div>
           </form>
