@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import {
   Phone,
@@ -51,6 +51,7 @@ export function FinderLandingPage() {
   const [reportSubmitted, setReportSubmitted] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [copiedCoords, setCopiedCoords] = useState(false)
+  const hasAutoRequestedLocation = useRef(false)
 
   // Fetch live public profile from Firestore with strict timeout & local fallback
   useEffect(() => {
@@ -153,6 +154,14 @@ export function FinderLandingPage() {
       },
     )
   }
+
+  // Automatically ask for location permission when senior assistance profile is active
+  useEffect(() => {
+    if (publicData && publicData.qrStatus === 'active' && !hasAutoRequestedLocation.current) {
+      hasAutoRequestedLocation.current = true
+      handleGetLocation()
+    }
+  }, [publicData])
 
   // Handle report submission to Firestore
   const handleSubmitReport = async (e: React.FormEvent) => {
@@ -287,6 +296,16 @@ export function FinderLandingPage() {
           Thank you for assisting this senior. Your quick action keeps them safe.
         </span>
       </div>
+
+      {/* Auto-location prompt banner */}
+      {isLocating && !gpsCoords && (
+        <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 flex items-center gap-2.5 animate-pulse">
+          <Compass className="w-4 h-4 text-primary shrink-0 animate-spin" />
+          <span>
+            <strong>Location Access Requested:</strong> Please tap <strong>&ldquo;Allow&rdquo;</strong> on your browser prompt so the caregiver can see your location on the map.
+          </span>
+        </div>
+      )}
 
       {/* Senior Profile Card */}
       <Card className="shadow-md border-border overflow-hidden">
@@ -449,10 +468,11 @@ export function FinderLandingPage() {
                       <button
                         type="button"
                         onClick={handleGetLocation}
-                        className="text-[11px] text-emerald-700 dark:text-emerald-300 hover:underline flex items-center gap-1"
+                        className="text-[11px] text-emerald-700 dark:text-emerald-300 hover:underline flex items-center gap-1 min-h-[44px] px-2"
                         title="Re-read GPS coordinates"
+                        aria-label="Capture My Current GPS Location"
                       >
-                        <RefreshCw className="w-3 h-3" /> Refresh
+                        <RefreshCw className="w-3 h-3" /> Refresh GPS
                       </button>
                     </div>
 
