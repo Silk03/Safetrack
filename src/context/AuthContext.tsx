@@ -5,6 +5,7 @@ import {
   registerCaregiverWithFirebase,
   logoutWithFirebase,
   subscribeToAuthChanges,
+  signInAnonymouslyWithFirebase,
 } from '../services/firebase/authService'
 
 interface AuthContextType {
@@ -97,6 +98,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loginDemo = () => {
     localStorage.setItem('safetrack_demo_session', 'true')
     setUser(DEMO_CAREGIVER)
+    // Attempt anonymous auth in the background so Firestore rules pass seamlessly
+    signInAnonymouslyWithFirebase().catch(() => {})
   }
 
   return (

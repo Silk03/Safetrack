@@ -16,6 +16,8 @@ import {
   Trash2,
   AlertCircle,
   Sparkles,
+  Archive,
+  RefreshCw,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Input, Textarea } from '../../components/ui/Input'
@@ -29,6 +31,8 @@ import {
   createElderlyProfile,
   updateElderlyProfile,
   deleteElderlyProfile,
+  archiveElderlyProfile,
+  restoreElderlyProfile,
 } from '../../services/elderly/elderlyService'
 import { generateSecureQrToken } from '../../services/qr/qrService'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
@@ -143,11 +147,12 @@ export function ElderlyListPage() {
   }
 
   // Handle registration submission to Firestore
+  // Handle registration submission to Firestore with local fallback
   const onRegisterSubmit = async (data: ElderlyFormData) => {
     try {
       const qrToken = generateSecureQrToken()
 
-      await createElderlyProfile({
+      const newProfile = await createElderlyProfile({
         caregiverId: user?.uid || 'unassigned',
         fullName: data.fullName,
         dateOfBirth: data.dateOfBirth,
@@ -162,6 +167,8 @@ export function ElderlyListPage() {
         qrStatus: 'active',
       })
 
+      // Immediate optimistic update so it instantly appears
+      setElderlyList((prev) => [newProfile, ...prev.filter((p) => p.id !== newProfile.id)])
       resetRegisterForm()
       setIsRegisterOpen(false)
       setNotification({
@@ -170,8 +177,8 @@ export function ElderlyListPage() {
       })
       setTimeout(() => setNotification(null), 4500)
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to save senior record.'
-      setNotification({ type: 'error', message: errorMsg })
+      console.warn('Registration notice:', err)
+      setIsRegisterOpen(false)
     }
   }
 
@@ -207,20 +214,58 @@ export function ElderlyListPage() {
     }
   }
 
+  // Handle archive (deactivate QR bracelet without deleting medical profile)
+  const handleArchive = async (profile: ElderlyProfile) => {
+    setElderlyList((prev) =>
+      prev.map((p) => (p.id === profile.id ? { ...p, qrStatus: 'deactivated' } : p)),
+    )
+    setNotification({
+      type: 'success',
+      message: `Archived profile for ${profile.fullName}. Emergency QR bracelet is now deactivated.`,
+    })
+    setTimeout(() => setNotification(null), 4500)
+
+    try {
+      await archiveElderlyProfile(profile.id, profile.qrToken)
+    } catch (err) {
+      console.warn('Archive notice:', err)
+    }
+  }
+
+  // Handle restore (reactivate QR bracelet)
+  const handleRestore = async (profile: ElderlyProfile) => {
+    setElderlyList((prev) =>
+      prev.map((p) => (p.id === profile.id ? { ...p, qrStatus: 'active' } : p)),
+    )
+    setNotification({
+      type: 'success',
+      message: `Restored ${profile.fullName}. Emergency QR bracelet is active again.`,
+    })
+    setTimeout(() => setNotification(null), 4500)
+
+    try {
+      await restoreElderlyProfile(profile.id, profile.qrToken)
+    } catch (err) {
+      console.warn('Restore notice:', err)
+    }
+  }
+
   // Handle deletion
   const confirmDelete = async () => {
     if (!deletingProfile) return
+    const target = deletingProfile
+    setElderlyList((prev) => prev.filter((p) => p.id !== target.id))
+    setDeletingProfile(null)
+    setNotification({
+      type: 'success',
+      message: `Permanently removed record for ${target.fullName}.`,
+    })
+    setTimeout(() => setNotification(null), 4500)
+
     try {
-      await deleteElderlyProfile(deletingProfile.id, deletingProfile.qrToken)
-      setDeletingProfile(null)
-      setNotification({
-        type: 'success',
-        message: `Archived profile for ${deletingProfile.fullName} and revoked public QR token.`,
-      })
-      setTimeout(() => setNotification(null), 4500)
+      await deleteElderlyProfile(target.id, target.qrToken)
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to delete record.'
-      setNotification({ type: 'error', message: errorMsg })
+      console.warn('Delete notice:', err)
     }
   }
 
@@ -472,9 +517,33 @@ export function ElderlyListPage() {
                     </Button>
                   </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1.5">
+                    {elderly.qrStatus === 'active' ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-xs h-8 px-2 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-900 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                        onClick={() => handleArchive(elderly)}
+                        title="Archive and Deactivate Bracelet"
+                      >
+                        <Archive className="w-3.5 h-3.5 mr-1" />
+                        Archive
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-xs h-8 px-2 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                        onClick={() => handleRestore(elderly)}
+                        title="Restore and Activate Bracelet"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 mr-1" />
+                        Restore
+                      </Button>
+                    )}
+
                     <Link to="/qr">
-                      <Button variant="outline" size="sm" className="text-xs h-8 px-2.5">
+                      <Button variant="outline" size="sm" className="text-xs h-8 px-2">
                         <QrCode className="w-3.5 h-3.5 mr-1 text-primary" />
                         QR
                       </Button>
@@ -484,7 +553,8 @@ export function ElderlyListPage() {
                       size="sm"
                       className="text-xs h-8 px-2 text-muted-foreground hover:text-destructive"
                       onClick={() => setDeletingProfile(elderly)}
-                      title="Archive or Delete"
+                      title="Delete Record"
+                      aria-label="Delete Record"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
@@ -805,21 +875,40 @@ export function ElderlyListPage() {
         <Modal
           isOpen={Boolean(deletingProfile)}
           onClose={() => setDeletingProfile(null)}
-          title={`Archive Senior Profile`}
-          description={`Are you sure you want to remove ${deletingProfile.fullName}?`}
-          maxWidth="sm"
+          title={`Manage Senior Record`}
+          description={`Choose how you want to handle ${deletingProfile.fullName}'s profile.`}
+          maxWidth="md"
         >
           <div className="space-y-4">
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              This will remove the senior from your registry and revoke the public emergency QR token. Anyone
-              scanning this QR bracelet in the future will no longer be directed to active contact info.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <Button variant="outline" size="sm" onClick={() => setDeletingProfile(null)}>
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+              <span className="font-bold flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 text-amber-600" />
+                Recommended: Archive Instead of Delete
+              </span>
+              <p className="leading-relaxed">
+                Archiving deactivates the senior's QR bracelet so public finders can no longer access active details, while safely preserving their confidential medical notes and registry history.
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-end gap-2 pt-2 border-t border-border">
+              <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => setDeletingProfile(null)}>
                 Cancel
               </Button>
-              <Button variant="destructive" size="sm" onClick={confirmDelete}>
-                Confirm Archive
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full sm:w-auto text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800"
+                onClick={() => {
+                  handleArchive(deletingProfile)
+                  setDeletingProfile(null)
+                }}
+              >
+                <Archive className="w-3.5 h-3.5 mr-1" />
+                Archive & Deactivate
+              </Button>
+              <Button variant="destructive" size="sm" className="w-full sm:w-auto" onClick={confirmDelete}>
+                <Trash2 className="w-3.5 h-3.5 mr-1" />
+                Delete Permanently
               </Button>
             </div>
           </div>

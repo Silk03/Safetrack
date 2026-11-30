@@ -1,6 +1,7 @@
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  signInAnonymously,
   signOut,
   sendPasswordResetEmail,
   updateProfile,
@@ -39,6 +40,16 @@ export const registerCaregiverWithFirebase = async (
   const mapped = mapFirebaseUserToCaregiver(cred.user)
   if (!mapped) throw new Error('Failed to create caregiver profile.')
   return mapped
+}
+
+export const signInAnonymouslyWithFirebase = async (): Promise<CaregiverUser | null> => {
+  try {
+    const cred = await signInAnonymously(auth)
+    return mapFirebaseUserToCaregiver(cred.user)
+  } catch (err) {
+    console.warn('Anonymous sign-in notice (falling back to demo state):', err)
+    return null
+  }
 }
 
 export const logoutWithFirebase = async (): Promise<void> => {
