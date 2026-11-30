@@ -5,26 +5,22 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import {
   Search,
   Plus,
-  Phone,
   QrCode,
-  Eye,
   Lock,
   User,
   HeartHandshake,
   CheckCircle2,
-  Edit2,
   Trash2,
   AlertCircle,
   Sparkles,
   Archive,
-  RefreshCw,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Input, Textarea } from '../../components/ui/Input'
-import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { Modal } from '../../components/ui/Modal'
 import { EmptyState } from '../../components/ui/EmptyState'
+import { ElderlyCard } from '../../components/elderly/ElderlyCard'
 import { useAuth } from '../../context/AuthContext'
 import {
   subscribeToElderlyList,
@@ -437,132 +433,17 @@ export function ElderlyListPage() {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredList.map((elderly) => {
-            const age = calculateAge(elderly.dateOfBirth)
-            return (
-              <Card
-                key={elderly.id}
-                className="flex flex-col justify-between hover:shadow-md transition-shadow border-border"
-              >
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      {elderly.photoUrl ? (
-                        <img
-                          src={elderly.photoUrl}
-                          alt={elderly.fullName}
-                          className="w-12 h-12 rounded-full object-cover border-2 border-primary/20 shadow-xs"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-base border border-primary/20">
-                          {elderly.fullName.charAt(0)}
-                        </div>
-                      )}
-                      <div>
-                        <CardTitle className="text-base font-semibold">{elderly.fullName}</CardTitle>
-                        <p className="text-xs text-muted-foreground">
-                          {age > 0 ? `${age} years old` : 'Age unrecorded'} &bull; {elderly.gender}
-                        </p>
-                      </div>
-                    </div>
-                    <Badge variant={elderly.qrStatus} />
-                  </div>
-                </CardHeader>
-
-                <CardContent className="space-y-3 pb-4">
-                  {/* Emergency Contact */}
-                  <div className="rounded-lg bg-muted/40 p-2.5 border border-border/60 text-xs space-y-1">
-                    <span className="text-muted-foreground font-medium block">Emergency Contact</span>
-                    <p className="font-semibold text-foreground truncate">{elderly.emergencyContactName}</p>
-                    <a
-                      href={`tel:${elderly.emergencyContactPhone}`}
-                      className="inline-flex items-center gap-1.5 text-primary font-mono text-[11px] hover:underline"
-                    >
-                      <Phone className="w-3 h-3" />
-                      {elderly.emergencyContactPhone}
-                    </a>
-                  </div>
-
-                  {/* Assistance Preview */}
-                  <div className="text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground block mb-0.5">Assistance Notes:</span>
-                    <p className="line-clamp-2 italic leading-relaxed">
-                      &quot;{elderly.assistanceInstructions}&quot;
-                    </p>
-                  </div>
-                </CardContent>
-
-                {/* Card Actions */}
-                <div className="flex items-center justify-between border-t border-border px-4 py-3 bg-muted/10 mt-auto">
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs h-8 px-2"
-                      onClick={() => setSelectedProfile(elderly)}
-                      title="View Details"
-                    >
-                      <Eye className="w-3.5 h-3.5 mr-1" />
-                      View
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs h-8 px-2 text-muted-foreground hover:text-foreground"
-                      onClick={() => setEditingProfile(elderly)}
-                      title="Edit Profile"
-                    >
-                      <Edit2 className="w-3.5 h-3.5 mr-1" />
-                      Edit
-                    </Button>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {elderly.qrStatus === 'active' ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="text-xs h-8 px-2 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-900 hover:bg-amber-50 dark:hover:bg-amber-950/40"
-                        onClick={() => handleArchive(elderly)}
-                        title="Archive and Deactivate Bracelet"
-                      >
-                        <Archive className="w-3.5 h-3.5 mr-1" />
-                        Archive
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="text-xs h-8 px-2 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-                        onClick={() => handleRestore(elderly)}
-                        title="Restore and Activate Bracelet"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5 mr-1" />
-                        Restore
-                      </Button>
-                    )}
-
-                    <Link to="/qr">
-                      <Button variant="outline" size="sm" className="text-xs h-8 px-2">
-                        <QrCode className="w-3.5 h-3.5 mr-1 text-primary" />
-                        QR
-                      </Button>
-                    </Link>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs h-8 px-2 text-muted-foreground hover:text-destructive"
-                      onClick={() => setDeletingProfile(elderly)}
-                      title="Delete Record"
-                      aria-label="Delete Record"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            )
-          })}
+          {filteredList.map((elderly) => (
+            <ElderlyCard
+              key={elderly.id}
+              elderly={elderly}
+              onView={(p) => setSelectedProfile(p)}
+              onEdit={(p) => setEditingProfile(p)}
+              onArchive={handleArchive}
+              onRestore={handleRestore}
+              onDelete={(p) => setDeletingProfile(p)}
+            />
+          ))}
         </div>
       )}
 
