@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useCallback } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { Focus, Navigation } from 'lucide-react'
 import type { LocationReport } from '../../types'
 
 interface LocationMapProps {
@@ -42,11 +43,28 @@ export function LocationMap({
 
     mapInstanceRef.current = map
 
+    // Handle container resize cleanly
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize()
+    })
+    resizeObserver.observe(mapContainerRef.current)
+
     return () => {
+      resizeObserver.disconnect()
       map.remove()
       mapInstanceRef.current = null
     }
   }, [])
+
+  // Fit bounds helper
+  const fitAllBounds = useCallback(() => {
+    const map = mapInstanceRef.current
+    if (!map || reports.length === 0) return
+
+    const bounds = L.latLngBounds([])
+    reports.forEach((r) => bounds.extend([r.latitude, r.longitude]))
+    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 16 })
+  }, [reports])
 
   // Sync Markers
   useEffect(() => {
@@ -64,62 +82,146 @@ export function LocationMap({
     reports.forEach((report) => {
       const isSelected = report.id === selectedReportId
       const isPending = report.status === 'pending'
+      const isContacted = report.status === 'contacted'
 
-      // Pin color based on status
-      const pinBg = isPending ? '#dc2626' : report.status === 'contacted' ? '#d97706' : '#16a34a'
-      const pinBorder = isSelected ? '#1e40af' : '#ffffff'
+      // Pin colors conforming to semantic status
+      const pinBg = isPending ? '#dc2626' : isContacted ? '#d97706' : '#16a34a'
+      const pinBorder = isSelected ? '#1d4ed8' : '#ffffff'
+      const statusLabel = isPending ? 'PENDING ALERT' : isContacted ? 'CONTACTED' : 'RESOLVED'
+      const statusBadgeBg = isPending ? '#fee2e2' : isContacted ? '#fef3c7' : '#dcfce7'
+      const statusBadgeText = isPending ? '#991b1b' : isContacted ? '#92400e' : '#166534'
 
       const customIcon = L.divIcon({
         className: 'custom-map-pin',
         html: `
-          <div style="
-            background-color: ${pinBg};
-            width: 28px;
-            height: 28px;
-            border-radius: 50% 50% 50% 0;
-            transform: rotate(-45deg);
-            border: 3px solid ${pinBorder};
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            ${isPending ? 'animation: bounce 1.5s infinite;' : ''}
-          ">
+          <div style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
+            ${
+              isPending
+                ? `<div style="
+                    position: absolute;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 50%;
+                    background: rgba(220, 38, 38, 0.35);
+                    animation: leaflet-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+                  "></div>`
+                : ''
+            }
             <div style="
-              width: 8px;
-              height: 8px;
-              background-color: #fff;
-              border-radius: 50%;
-              transform: rotate(45deg);
-            "></div>
+              background-color: ${pinBg};
+              width: 30px;
+              height: 30px;
+              border-radius: 50% 50% 50% 0;
+              transform: rotate(-45deg);
+              border: 3px solid ${pinBorder};
+              box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              cursor: pointer;
+              transition: transform 0.15s ease;
+            ">
+              <div style="
+                width: 9px;
+                height: 9px;
+                background-color: #ffffff;
+                border-radius: 50%;
+                transform: rotate(45deg);
+              "></div>
+            </div>
           </div>
         `,
-        iconSize: [28, 28],
-        iconAnchor: [14, 28],
-        popupAnchor: [0, -28],
+        iconSize: [32, 32],
+        iconAnchor: [16, 32],
+        popupAnchor: [0, -32],
       })
 
-      const marker = L.marker([report.latitude, report.longitude], { icon: customIcon }).addTo(map)
+      const marker = L.marker([report.latitude, report.longitude], {
+        icon: customIcon,
+        title: `${report.elderlyName} (${statusLabel})`,
+      }).addTo(map)
 
-      marker.bindPopup(`
-        <div style="padding: 4px; font-family: Inter, sans-serif;">
-          <strong style="display: block; font-size: 14px; margin-bottom: 4px;">${report.elderlyName}</strong>
-          <span style="font-size: 12px; color: #475569; display: block; margin-bottom: 6px;">
-            Status: <b>${report.status.toUpperCase()}</b>
-          </span>
-          <p style="font-size: 11px; margin: 0 0 6px 0; color: #334155;">
-            ${report.finderMessage ? `"${report.finderMessage}"` : 'No message provided'}
-          </p>
-          <a
-            href="https://www.google.com/maps?q=${report.latitude},${report.longitude}"
-            target="_blank"
-            rel="noopener noreferrer"
-            style="color: #2563eb; font-size: 11px; text-decoration: underline;"
-          >
-            Open in Google Maps &rarr;
-          </a>
+      const formattedTime = new Date(report.createdAt).toLocaleString(undefined, {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      })
+
+      const popupHtml = `
+        <div style="padding: 6px 2px; font-family: Inter, system-ui, sans-serif; min-width: 220px; color: #0f172a;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+            <strong style="font-size: 14px; font-weight: 700; color: #0f172a;">${report.elderlyName}</strong>
+            <span style="
+              font-size: 10px;
+              font-weight: 700;
+              padding: 2px 6px;
+              border-radius: 4px;
+              background-color: ${statusBadgeBg};
+              color: ${statusBadgeText};
+              text-transform: uppercase;
+            ">${statusLabel}</span>
+          </div>
+
+          <div style="font-size: 11px; color: #64748b; margin-bottom: 6px;">
+            Reported: <b>${formattedTime}</b>
+          </div>
+
+          <div style="
+            font-size: 11px;
+            color: #334155;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 6px 8px;
+            margin-bottom: 8px;
+            font-style: italic;
+            line-height: 1.4;
+          ">
+            ${report.finderMessage ? `"${report.finderMessage}"` : 'No written message from finder.'}
+          </div>
+
+          <div style="font-size: 10px; color: #64748b; font-family: monospace; margin-bottom: 8px;">
+            GPS: ${report.latitude.toFixed(5)}, ${report.longitude.toFixed(5)}
+            ${report.accuracy ? ` (±${Math.round(report.accuracy)}m)` : ''}
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 4px; border-top: 1px solid #e2e8f0; padding-top: 6px;">
+            <a
+              href="https://www.google.com/maps?q=${report.latitude},${report.longitude}"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                color: #2563eb;
+                font-size: 11px;
+                font-weight: 600;
+                text-decoration: none;
+              "
+            >
+              <span>🧭 Navigate with Google Maps</span>
+            </a>
+            <a
+              href="https://waze.com/ul?ll=${report.latitude},${report.longitude}&navigate=yes"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                color: #0284c7;
+                font-size: 11px;
+                font-weight: 600;
+                text-decoration: none;
+              "
+            >
+              <span>🚗 Open in Waze</span>
+            </a>
+          </div>
         </div>
-      `)
+      `
+
+      marker.bindPopup(popupHtml, { maxWidth: 280 })
 
       marker.on('click', () => {
         if (onSelectReport) {
@@ -132,7 +234,7 @@ export function LocationMap({
     })
 
     if (reports.length > 0 && !selectedReportId) {
-      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 })
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 })
     }
   }, [reports, selectedReportId, onSelectReport])
 
@@ -141,17 +243,49 @@ export function LocationMap({
     if (!selectedReportId || !mapInstanceRef.current) return
     const report = reports.find((r) => r.id === selectedReportId)
     if (report) {
-      mapInstanceRef.current.setView([report.latitude, report.longitude], 16, { animate: true })
+      mapInstanceRef.current.flyTo([report.latitude, report.longitude], 16, { duration: 1.2 })
       markersRef.current[report.id]?.openPopup()
     }
   }, [selectedReportId, reports])
 
   return (
-    <div className="relative w-full rounded-xl overflow-hidden border border-border shadow-xs">
+    <div
+      role="region"
+      aria-label="Interactive incidents and found locations map"
+      className="relative w-full rounded-xl overflow-hidden border border-border shadow-xs"
+    >
       <div ref={mapContainerRef} style={{ height, width: '100%' }} />
-      <div className="absolute bottom-2 right-2 z-[1000] bg-card/90 backdrop-blur-xs px-2.5 py-1 rounded-md text-[11px] text-muted-foreground border border-border">
-        Leaflet | &copy; OpenStreetMap
+
+      {/* Floating Fit All Action Button */}
+      {reports.length > 0 && (
+        <div className="absolute top-3 right-3 z-[1000]">
+          <button
+            type="button"
+            onClick={fitAllBounds}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-card/95 hover:bg-card text-foreground text-xs font-semibold rounded-lg shadow-md border border-border backdrop-blur-xs transition-colors cursor-pointer"
+            title="Fit all markers in view"
+            aria-label="Fit all report locations in view"
+          >
+            <Focus className="w-3.5 h-3.5 text-primary" />
+            <span>Fit All ({reports.length})</span>
+          </button>
+        </div>
+      )}
+
+      {/* Map Attribution Bar */}
+      <div className="absolute bottom-2 right-2 z-[1000] bg-card/90 backdrop-blur-xs px-2.5 py-1 rounded-md text-[11px] text-muted-foreground border border-border flex items-center gap-1.5 pointer-events-none">
+        <Navigation className="w-3 h-3 text-primary" />
+        <span>Leaflet &bull; &copy; OpenStreetMap</span>
       </div>
+
+      <style>{`
+        @keyframes leaflet-ping {
+          75%, 100% {
+            transform: scale(1.8);
+            opacity: 0;
+          }
+        }
+      `}</style>
     </div>
   )
 }

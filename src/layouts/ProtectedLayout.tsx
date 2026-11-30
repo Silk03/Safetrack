@@ -1,15 +1,35 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Outlet, Navigate, useNavigate } from 'react-router-dom'
 import { Shield } from 'lucide-react'
 import { Sidebar } from '../components/layout/Sidebar'
 import { TopNav } from '../components/layout/TopNav'
 import { useAuth } from '../context/AuthContext'
+import { subscribeToLocationReports } from '../services/reports/reportService'
 import { MOCK_LOCATION_REPORTS } from '../utils/mockData'
+import type { LocationReport } from '../types'
 
 export function ProtectedLayout() {
   const { user, loading, logout } = useAuth()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!user) return
+    const unsubscribe = subscribeToLocationReports(
+      (liveReports) => {
+        if (liveReports && liveReports.length > 0) {
+          setReports(liveReports)
+        } else {
+          setReports(MOCK_LOCATION_REPORTS)
+        }
+      },
+      () => {
+        setReports(MOCK_LOCATION_REPORTS)
+      },
+    )
+    return () => unsubscribe()
+  }, [user])
 
   // Handle Firebase initial auth state loading
   if (loading) {
@@ -45,7 +65,7 @@ export function ProtectedLayout() {
     return <Navigate to="/login" replace />
   }
 
-  const pendingReportsCount = MOCK_LOCATION_REPORTS.filter((r) => r.status === 'pending').length
+  const pendingReportsCount = reports.filter((r) => r.status === 'pending').length
 
   const handleLogout = async () => {
     await logout()

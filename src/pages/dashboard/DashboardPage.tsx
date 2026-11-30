@@ -1,12 +1,26 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Users, QrCode, MapPin, AlertCircle, PlusCircle, ArrowUpRight, Clock, ShieldAlert } from 'lucide-react'
+import {
+  Users,
+  QrCode,
+  MapPin,
+  AlertCircle,
+  PlusCircle,
+  ArrowUpRight,
+  Clock,
+  ShieldAlert,
+  Navigation,
+} from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { LocationMap } from '../../components/map/LocationMap'
 import { Modal } from '../../components/ui/Modal'
 import { subscribeToElderlyList } from '../../services/elderly/elderlyService'
+import {
+  subscribeToLocationReports,
+  updateReportStatusInFirestore,
+} from '../../services/reports/reportService'
 import { MOCK_LOCATION_REPORTS, MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import type { ElderlyProfile, LocationReport } from '../../types'
 
@@ -14,7 +28,9 @@ export function DashboardPage() {
   const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(MOCK_ELDERLY_PROFILES)
   const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
   const [selectedReport, setSelectedReport] = useState<LocationReport | null>(null)
+  const [isLiveReports, setIsLiveReports] = useState(false)
 
+  // Subscribe to elderly profiles
   useEffect(() => {
     const unsubscribe = subscribeToElderlyList(
       (profiles) => {
@@ -31,10 +47,32 @@ export function DashboardPage() {
     return () => unsubscribe()
   }, [])
 
+  // Subscribe to real-time location reports
+  useEffect(() => {
+    const unsubscribe = subscribeToLocationReports(
+      (liveReports) => {
+        if (liveReports && liveReports.length > 0) {
+          setReports(liveReports)
+          setIsLiveReports(true)
+        } else {
+          setReports(MOCK_LOCATION_REPORTS)
+          setIsLiveReports(false)
+        }
+      },
+      (error) => {
+        console.warn('Dashboard reports subscription error:', error)
+        setReports(MOCK_LOCATION_REPORTS)
+        setIsLiveReports(false)
+      },
+    )
+    return () => unsubscribe()
+  }, [])
+
   const activeQrCount = elderlyList.filter((e) => e.qrStatus === 'active').length
   const pendingReports = reports.filter((r) => r.status === 'pending')
 
-  const handleUpdateStatus = (reportId: string, newStatus: 'contacted' | 'resolved') => {
+  const handleUpdateStatus = async (reportId: string, newStatus: 'contacted' | 'resolved') => {
+    // Optimistic UI update
     setReports((prev) =>
       prev.map((r) =>
         r.id === reportId
@@ -46,8 +84,15 @@ export function DashboardPage() {
           : r,
       ),
     )
+
     if (selectedReport && selectedReport.id === reportId) {
       setSelectedReport((prev) => (prev ? { ...prev, status: newStatus } : null))
+    }
+
+    try {
+      await updateReportStatusInFirestore(reportId, newStatus)
+    } catch (err) {
+      console.warn('Dashboard report status update fallback to local state:', err)
     }
   }
 
@@ -79,7 +124,7 @@ export function DashboardPage() {
 
       {/* Urgent Attention Alert Banner */}
       {pendingReports.length > 0 && (
-        <div className="rounded-xl border border-red-300 bg-red-50/90 dark:bg-red-950/40 p-4 shadow-xs">
+        <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50/90 dark:bg-red-950/40 p-4 shadow-xs">
           <div className="flex items-start gap-3">
             <div className="p-2 rounded-lg bg-red-100 dark:bg-red-900/60 text-red-700 dark:text-red-300 mt-0.5">
               <ShieldAlert className="w-5 h-5 animate-pulse" />
@@ -102,7 +147,7 @@ export function DashboardPage() {
                   View Urgent Report
                 </Button>
                 <Link to="/reports">
-                  <Button size="sm" variant="outline" className="bg-white/80 dark:bg-red-950">
+                  <Button size="sm" variant="outline" className="bg-card">
                     See All Reports
                   </Button>
                 </Link>
@@ -127,7 +172,7 @@ export function DashboardPage() {
           <CardContent>
             <div className="text-2xl font-bold text-foreground">{elderlyList.length}</div>
             <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-              <span className="text-emerald-600 font-medium font-mono">100%</span> profiles verified
+              <span className="text-emerald-600 dark:text-emerald-400 font-medium font-mono">100%</span> profiles active
             </p>
           </CardContent>
         </Card>
@@ -227,9 +272,10 @@ export function DashboardPage() {
                 <CardTitle className="text-base">Recent Location Reports</CardTitle>
                 <CardDescription className="text-xs">Latest submissions from public finders</CardDescription>
               </div>
-              <Badge variant="neutral" className="text-[10px]">
-                Mock Preview
-              </Badge>
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+                <span className={`h-2 w-2 rounded-full ${isLiveReports ? 'bg-emerald-500 animate-pulse' : 'bg-muted-foreground/60'}`} />
+                {isLiveReports ? 'Live Feed' : 'Demo Feed'}
+              </span>
             </CardHeader>
             <CardContent className="flex-1 space-y-3 overflow-y-auto max-h-[400px]">
               {reports.map((report) => (
@@ -311,14 +357,25 @@ export function DashboardPage() {
 
             {/* Quick Status Action Buttons */}
             <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2">
-              <a
-                href={`https://www.google.com/maps?q=${selectedReport.latitude},${selectedReport.longitude}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
-              >
-                Open in Google Maps <ArrowUpRight className="w-3.5 h-3.5" />
-              </a>
+              <div className="flex items-center gap-3">
+                <a
+                  href={`https://www.google.com/maps?q=${selectedReport.latitude},${selectedReport.longitude}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
+                >
+                  Google Maps <ArrowUpRight className="w-3.5 h-3.5" />
+                </a>
+                <span className="text-muted-foreground">&bull;</span>
+                <a
+                  href={`https://waze.com/ul?ll=${selectedReport.latitude},${selectedReport.longitude}&navigate=yes`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs text-sky-600 dark:text-sky-400 font-medium hover:underline"
+                >
+                  Waze <Navigation className="w-3.5 h-3.5" />
+                </a>
+              </div>
 
               <div className="flex items-center gap-2">
                 {selectedReport.status === 'pending' && (

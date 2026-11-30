@@ -58,6 +58,7 @@ export const getLocationReports = async (): Promise<LocationReport[]> => {
  */
 export const subscribeToLocationReports = (
   callback: (reports: LocationReport[]) => void,
+  onError?: (error: Error) => void,
 ): (() => void) => {
   const q = query(collection(db, REPORTS_COLLECTION), orderBy('createdAt', 'desc'))
   return onSnapshot(
@@ -71,6 +72,9 @@ export const subscribeToLocationReports = (
     },
     (error) => {
       console.warn('Firestore location reports listener error:', error)
+      if (onError) {
+        onError(error)
+      }
     },
   )
 }
