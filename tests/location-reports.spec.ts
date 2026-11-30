@@ -37,7 +37,7 @@ test.describe('Location Reports & Live Map', () => {
 
     // Type query matching mock senior in location reports
     await searchInput.fill('Lourdes')
-    await expect(page.getByText('Lourdes Santos')).toBeVisible()
+    await expect(page.getByText('Lourdes Santos').first()).toBeVisible()
 
     // Clear search
     await searchInput.fill('')
@@ -122,5 +122,43 @@ test.describe('Location Reports & Live Map', () => {
     // Dashboard map overview
     await expect(page.getByRole('heading', { name: /Found Locations Map/i })).toBeVisible()
     await expect(page.getByRole('heading', { name: /Recent Location Reports/i })).toBeVisible()
+  })
+
+  test('should synchronize incoming report from finder over /api/reports and display new marker on map', async ({
+    page,
+    request,
+  }) => {
+    await page.goto('/reports')
+
+    // Simulate mobile phone submitting a location report over Wi-Fi
+    const uniqueName = `Senior Found Pin ${Date.now().toString(36)}`
+    const phoneReportPayload = {
+      id: `rep-phone-${Date.now()}`,
+      elderlyId: 'test-sync-eld',
+      elderlyName: uniqueName,
+      qrToken: 'test-sync-token',
+      latitude: 14.8456,
+      longitude: 120.8234,
+      accuracy: 9,
+      finderMessage: 'Assisted senior near pharmacy, waiting for caregiver.',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    }
+
+    const response = await request.post('/api/reports', {
+      data: phoneReportPayload,
+    })
+    expect(response.ok()).toBeTruthy()
+
+    // Within 2 seconds, the live subscription polls /api/reports and updates the page
+    // Both the alert notification banner and the card render on the caregiver's screen
+    await expect(page.getByText(uniqueName, { exact: true })).toBeVisible({ timeout: 5000 })
+    await expect(page.getByText(/New Found Location Report received/i)).toBeVisible()
+    await expect(
+      page.getByText('Assisted senior near pharmacy, waiting for caregiver.').first(),
+    ).toBeVisible()
+
+    // Verify status badge shows Pending Alert
+    await expect(page.getByText(/Pending Alert/i).first()).toBeVisible()
   })
 })
