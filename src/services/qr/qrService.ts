@@ -108,6 +108,7 @@ export const decodePublicElderlyPayload = (encoded: string): PublicElderlyView |
 export const getEffectivePublicUrl = (
   qrToken: string,
   payload?: Partial<PublicElderlyView>,
+  forceProtocol?: 'http:' | 'https:',
 ): string => {
   let baseUrl = ''
 
@@ -118,7 +119,8 @@ export const getEffectivePublicUrl = (
     if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
       const devIp = getDevHostIp()
       const port = window.location.port ? `:${window.location.port}` : ':5173'
-      baseUrl = `http://${devIp}${port}/s/${qrToken}`
+      const protocol = forceProtocol || window.location.protocol || 'http:'
+      baseUrl = `${protocol}//${devIp}${port}/s/${qrToken}`
     } else {
       baseUrl = `${window.location.origin}/s/${qrToken}`
     }

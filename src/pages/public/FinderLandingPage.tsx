@@ -137,9 +137,13 @@ export function FinderLandingPage() {
       },
       (error) => {
         setIsLocating(false)
-        if (error.code === error.PERMISSION_DENIED) {
+        if (typeof window !== 'undefined' && !window.isSecureContext) {
           setGeoError(
-            'Location permission was denied. You can still assist the senior by calling the caregiver immediately using the button above.',
+            'Location access is restricted because mobile browsers require a secure HTTPS connection for GPS over Wi-Fi. You can still assist this senior immediately by calling their caregiver directly below.',
+          )
+        } else if (error.code === error.PERMISSION_DENIED) {
+          setGeoError(
+            'Location permission was denied. If you wish to transmit your location, please enable location permissions in your browser address bar and tap "Retry GPS", or call the caregiver directly.',
           )
         } else if (error.code === error.TIMEOUT) {
           setGeoError('GPS signal timed out. Please tap retry or describe your location over the phone.')
@@ -425,12 +429,29 @@ export function FinderLandingPage() {
           ) : (
             <div className="space-y-3">
               {geoError && (
-                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 space-y-1">
-                  <div className="font-bold flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5" />
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+                  <div className="font-bold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                     <span>Location Notice</span>
                   </div>
-                  <p>{geoError}</p>
+                  <p className="leading-relaxed">{geoError}</p>
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleGetLocation}
+                      className="text-xs h-8"
+                    >
+                      <RefreshCw className="w-3 h-3 mr-1" /> Retry GPS
+                    </Button>
+                    <a
+                      href={`tel:${publicData.emergencyContactPhone}`}
+                      className="inline-flex items-center text-xs font-bold text-primary hover:underline ml-auto"
+                    >
+                      <Phone className="w-3.5 h-3.5 mr-1" /> Call Caregiver Directly
+                    </a>
+                  </div>
                 </div>
               )}
 
