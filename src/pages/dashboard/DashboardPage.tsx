@@ -16,16 +16,19 @@ import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { LocationMap } from '../../components/map/LocationMap'
 import { Modal } from '../../components/ui/Modal'
-import { subscribeToElderlyList } from '../../services/elderly/elderlyService'
+import {
+  subscribeToElderlyList,
+  getLocalElderlyRecords,
+} from '../../services/elderly/elderlyService'
 import {
   subscribeToLocationReports,
   updateReportStatusInFirestore,
 } from '../../services/reports/reportService'
-import { MOCK_LOCATION_REPORTS, MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
+import { MOCK_LOCATION_REPORTS } from '../../utils/mockData'
 import type { ElderlyProfile, LocationReport } from '../../types'
 
 export function DashboardPage() {
-  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(MOCK_ELDERLY_PROFILES)
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
   const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
   const [selectedReport, setSelectedReport] = useState<LocationReport | null>(null)
   const [isLiveReports, setIsLiveReports] = useState(false)
@@ -37,11 +40,11 @@ export function DashboardPage() {
         if (profiles && profiles.length > 0) {
           setElderlyList(profiles)
         } else {
-          setElderlyList(MOCK_ELDERLY_PROFILES)
+          setElderlyList(getLocalElderlyRecords())
         }
       },
       () => {
-        setElderlyList(MOCK_ELDERLY_PROFILES)
+        setElderlyList(getLocalElderlyRecords())
       },
     )
     return () => unsubscribe()

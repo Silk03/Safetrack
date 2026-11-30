@@ -8,6 +8,7 @@ import type { ElderlyProfile } from '../../types'
 interface ElderlyCardProps {
   elderly: ElderlyProfile
   onView: (elderly: ElderlyProfile) => void
+  onViewQr?: (elderly: ElderlyProfile) => void
   onEdit: (elderly: ElderlyProfile) => void
   onArchive: (elderly: ElderlyProfile) => void
   onRestore: (elderly: ElderlyProfile) => void
@@ -17,6 +18,7 @@ interface ElderlyCardProps {
 export function ElderlyCard({
   elderly,
   onView,
+  onViewQr,
   onEdit,
   onArchive,
   onRestore,
@@ -110,8 +112,12 @@ export function ElderlyCard({
             variant="outline"
             size="sm"
             className="w-full text-xs font-semibold h-9 text-primary hover:text-primary"
-            onClick={() => navigate('/qr')}
-            title="Manage Emergency QR Bracelet"
+            onClick={() =>
+              onViewQr
+                ? onViewQr(elderly)
+                : navigate(`/qr?search=${encodeURIComponent(elderly.fullName)}`)
+            }
+            title="View & Manage Emergency QR Bracelet"
           >
             <QrCode className="w-3.5 h-3.5 mr-1.5 text-primary" />
             QR Code

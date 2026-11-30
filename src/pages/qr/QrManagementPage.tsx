@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   QrCode,
   Search,
@@ -16,25 +17,35 @@ import { QrPrintModal } from '../../components/qr/QrPrintModal'
 import { QrRevokeModal } from '../../components/qr/QrRevokeModal'
 import {
   subscribeToElderlyList,
+  getLocalElderlyRecords,
   updateQrStatusInFirestore,
   replaceQrTokenInFirestore,
 } from '../../services/elderly/elderlyService'
 import { generateSecureQrToken } from '../../services/qr/qrService'
-import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import type { ElderlyProfile } from '../../types'
 
 type StatusFilter = 'all' | 'active' | 'deactivated'
 
 export function QrManagementPage() {
-  const [profiles, setProfiles] = useState<ElderlyProfile[]>(MOCK_ELDERLY_PROFILES)
+  const [searchParams] = useSearchParams()
+  const initialSearch = searchParams.get('search') || ''
+  const [profiles, setProfiles] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
   const [isLoading, setIsLoading] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useState(initialSearch)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
   // Modals state
   const [selectedForPrint, setSelectedForPrint] = useState<ElderlyProfile | null>(null)
   const [selectedForRevoke, setSelectedForRevoke] = useState<ElderlyProfile | null>(null)
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  // Update search query if URL param changes
+  useEffect(() => {
+    const param = searchParams.get('search')
+    if (param !== null) {
+      setSearchQuery(param)
+    }
+  }, [searchParams])
 
   // Subscribe to live senior profiles
   useEffect(() => {
@@ -43,13 +54,13 @@ export function QrManagementPage() {
         if (liveProfiles && liveProfiles.length > 0) {
           setProfiles(liveProfiles)
         } else {
-          setProfiles(MOCK_ELDERLY_PROFILES)
+          setProfiles(getLocalElderlyRecords())
         }
         setIsLoading(false)
       },
       (error) => {
-        console.warn('Firestore subscription notice (using fallback demo data):', error)
-        setProfiles(MOCK_ELDERLY_PROFILES)
+        console.warn('Firestore subscription notice (using fallback local data):', error)
+        setProfiles(getLocalElderlyRecords())
         setIsLoading(false)
       },
     )

@@ -17,27 +17,30 @@ import {
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Input, Textarea } from '../../components/ui/Input'
+import { QRCodeSVG } from 'qrcode.react'
 import { Badge } from '../../components/ui/Badge'
 import { Modal } from '../../components/ui/Modal'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { ElderlyCard } from '../../components/elderly/ElderlyCard'
+import { ElderlyQrModal } from '../../components/elderly/ElderlyQrModal'
 import { useAuth } from '../../context/AuthContext'
 import {
   subscribeToElderlyList,
+  getLocalElderlyRecords,
   createElderlyProfile,
   updateElderlyProfile,
   deleteElderlyProfile,
   archiveElderlyProfile,
   restoreElderlyProfile,
 } from '../../services/elderly/elderlyService'
-import { generateSecureQrToken } from '../../services/qr/qrService'
+import { generateSecureQrToken, getEffectivePublicUrl } from '../../services/qr/qrService'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import { elderlyFormSchema, type ElderlyFormData } from '../../schemas/elderlySchema'
 import type { ElderlyProfile } from '../../types'
 
 export function ElderlyListPage() {
   const { user } = useAuth()
-  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(MOCK_ELDERLY_PROFILES)
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
   const [isLoading, setIsLoading] = useState(false)
   const [firestoreError, setFirestoreError] = useState<string | null>(null)
 
@@ -49,6 +52,8 @@ export function ElderlyListPage() {
   const [editingProfile, setEditingProfile] = useState<ElderlyProfile | null>(null)
   const [selectedProfile, setSelectedProfile] = useState<ElderlyProfile | null>(null)
   const [deletingProfile, setDeletingProfile] = useState<ElderlyProfile | null>(null)
+  const [qrModalProfile, setQrModalProfile] = useState<ElderlyProfile | null>(null)
+  const [isNewRegistrationQr, setIsNewRegistrationQr] = useState(false)
 
   // Notifications
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(
@@ -167,6 +172,8 @@ export function ElderlyListPage() {
       setElderlyList((prev) => [newProfile, ...prev.filter((p) => p.id !== newProfile.id)])
       resetRegisterForm()
       setIsRegisterOpen(false)
+      setIsNewRegistrationQr(true)
+      setQrModalProfile(newProfile)
       setNotification({
         type: 'success',
         message: `Registered ${data.fullName}. Emergency QR bracelet is now active.`,
@@ -438,6 +445,10 @@ export function ElderlyListPage() {
               key={elderly.id}
               elderly={elderly}
               onView={(p) => setSelectedProfile(p)}
+              onViewQr={(p) => {
+                setIsNewRegistrationQr(false)
+                setQrModalProfile(p)
+              }}
               onEdit={(p) => setEditingProfile(p)}
               onArchive={handleArchive}
               onRestore={handleRestore}
@@ -736,11 +747,51 @@ export function ElderlyListPage() {
               </div>
             </div>
 
+            {/* Scannable Emergency QR Preview */}
+            <div className="p-3.5 rounded-xl border border-border bg-muted/20 flex flex-col sm:flex-row items-center gap-4">
+              <div className="p-2.5 bg-white rounded-lg border border-border shrink-0 shadow-2xs">
+                <QRCodeSVG
+                  value={getEffectivePublicUrl(selectedProfile.qrToken)}
+                  size={95}
+                  level="H"
+                />
+              </div>
+              <div className="space-y-1.5 text-xs w-full min-w-0">
+                <span className="font-bold text-foreground flex items-center gap-1.5">
+                  <QrCode className="w-3.5 h-3.5 text-primary" />
+                  Emergency QR Bracelet
+                </span>
+                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                  Scannable by any mobile camera or public finder to show immediate assistance instructions and emergency contact info.
+                </p>
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-xs h-7 px-2.5"
+                    onClick={() => {
+                      const p = selectedProfile
+                      setSelectedProfile(null)
+                      setIsNewRegistrationQr(false)
+                      setQrModalProfile(p)
+                    }}
+                  >
+                    View QR Details & Export
+                  </Button>
+                  <Link to={`/s/${selectedProfile.qrToken}`} target="_blank" rel="noopener noreferrer">
+                    <Button size="sm" variant="outline" className="text-xs h-7 px-2.5 text-primary hover:text-primary">
+                      Test Scan
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+            </div>
+
             <div className="pt-2 border-t border-border flex items-center justify-between">
-              <Link to="/qr">
+              <Link to={`/qr?search=${encodeURIComponent(selectedProfile.fullName)}`}>
                 <Button size="sm" variant="outline">
                   <QrCode className="w-3.5 h-3.5 mr-1 text-primary" />
-                  View QR Details
+                  Manage on QR Page
                 </Button>
               </Link>
               <Button size="sm" variant="secondary" onClick={() => setSelectedProfile(null)}>
@@ -750,6 +801,17 @@ export function ElderlyListPage() {
           </div>
         </Modal>
       )}
+
+      {/* Emergency QR Modal */}
+      <ElderlyQrModal
+        profile={qrModalProfile}
+        isOpen={Boolean(qrModalProfile)}
+        onClose={() => {
+          setQrModalProfile(null)
+          setIsNewRegistrationQr(false)
+        }}
+        isNewRegistration={isNewRegistrationQr}
+      />
 
       {/* Delete / Archive Confirmation Modal */}
       {deletingProfile && (

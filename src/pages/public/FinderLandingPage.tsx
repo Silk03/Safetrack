@@ -20,6 +20,7 @@ import {
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/Card'
 import { getPublicElderlyByToken } from '../../services/qr/qrService'
+import { getLocalElderlyRecords } from '../../services/elderly/elderlyService'
 import { submitFoundLocationReport } from '../../services/reports/reportService'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import type { PublicElderlyView } from '../../types'
@@ -66,8 +67,11 @@ export function FinderLandingPage() {
         // Fallback to mock profile if offline or in simulated demo mode
       }
 
-      // Fallback to sample profile if token matches
-      const fallback = MOCK_ELDERLY_PROFILES.find((e) => e.qrToken === token)
+      // Fallback to locally registered or sample profile if token matches
+      const localRecords = getLocalElderlyRecords()
+      const fallback =
+        localRecords.find((e) => e.qrToken === token) ||
+        MOCK_ELDERLY_PROFILES.find((e) => e.qrToken === token)
       if (fallback && isMounted) {
         setPublicData({
           fullName: fallback.fullName,
