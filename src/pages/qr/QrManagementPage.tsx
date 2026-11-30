@@ -21,7 +21,10 @@ import {
   updateQrStatusInFirestore,
   replaceQrTokenInFirestore,
 } from '../../services/elderly/elderlyService'
-import { generateSecureQrToken } from '../../services/qr/qrService'
+import {
+  generateSecureQrToken,
+  getDevHostIp,
+} from '../../services/qr/qrService'
 import type { ElderlyProfile } from '../../types'
 
 type StatusFilter = 'all' | 'active' | 'deactivated'
@@ -146,8 +149,8 @@ export function QrManagementPage() {
         <div className="flex items-center gap-2">
           <Smartphone className="w-4 h-4 shrink-0" />
           <span>
-            <strong>Phone Camera Scanning Enabled:</strong> QR codes now encode your local Wi-Fi IP (
-            <span className="font-mono font-bold">192.168.100.69</span>) so smartphones on your Wi-Fi can scan and open the finder page immediately.
+            <strong>Phone Camera Scanning Enabled:</strong> QR codes encode your local Wi-Fi IP (
+            <span className="font-mono font-bold">{getDevHostIp()}:5173</span>) with offline emergency data fallback so smartphones on your Wi-Fi can scan and open the finder page immediately.
           </span>
         </div>
         <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">

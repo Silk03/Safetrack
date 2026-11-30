@@ -60,4 +60,30 @@ test.describe('Public Finder Experience (/s/:token)', () => {
     await expect(page.getByRole('heading', { name: /Invalid or Expired QR Code/i })).toBeVisible()
     await expect(page.getByRole('link', { name: /Call Emergency Services \(911\)/i })).toBeVisible()
   })
+
+  test('should instantly render emergency assistance profile from encoded URL payload (?d=)', async ({
+    page,
+  }) => {
+    const payload = {
+      n: 'Ramon Dela Cruz',
+      p: '+63 920 111 2233',
+      c: 'Elena Dela Cruz (Spouse)',
+      i: "Ramon has Parkinson's disease. Please keep him calm and contact Elena.",
+      s: 'active',
+    }
+    const json = JSON.stringify(payload)
+    const base64 = Buffer.from(json).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+    await page.goto(`/s/st-tok-ramon-offline-test-999?d=${base64}`)
+
+    // Verify immediate zero-latency render of senior info
+    await expect(page.getByRole('heading', { name: /Ramon Dela Cruz/i })).toBeVisible()
+    await expect(page.getByText(/Elena Dela Cruz/i)).toBeVisible()
+    await expect(page.getByText(/Parkinson's disease/i)).toBeVisible()
+
+    // Verify Call Caregiver link with tel: protocol
+    const callLink = page.getByRole('link', { name: /Call Caregiver Now/i })
+    await expect(callLink).toBeVisible()
+    await expect(callLink).toHaveAttribute('href', 'tel:+63 920 111 2233')
+  })
 })

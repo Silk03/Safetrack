@@ -20,7 +20,7 @@ export function QrPrintModal({ isOpen, onClose, profile }: QrPrintModalProps) {
 
   if (!profile) return null
 
-  const publicScanUrl = getEffectivePublicUrl(profile.qrToken)
+  const publicScanUrl = getEffectivePublicUrl(profile.qrToken, profile)
 
   const handlePrint = () => {
     window.print()

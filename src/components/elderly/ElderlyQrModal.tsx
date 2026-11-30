@@ -36,7 +36,7 @@ export function ElderlyQrModal({
 
   if (!profile) return null
 
-  const publicUrl = getEffectivePublicUrl(profile.qrToken)
+  const publicUrl = getEffectivePublicUrl(profile.qrToken, profile)
   const svgId = `elderly-qr-${profile.id}`
 
   const showFeedback = (msg: string) => {
@@ -167,6 +167,9 @@ export function ElderlyQrModal({
               </Button>
             </Link>
           </div>
+          <p className="text-[11px] text-muted-foreground flex items-center gap-1 pt-0.5">
+            <span>Smartphone camera scan: Ensure phone is connected to local Wi-Fi (PC IP: <strong>192.168.1.12:5173</strong>).</span>
+          </p>
         </div>
 
         {feedback && (

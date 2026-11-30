@@ -35,7 +35,7 @@ export function QrCard({
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [isTogglingStatus, setIsTogglingStatus] = useState(false)
 
-  const publicUrl = getEffectivePublicUrl(profile.qrToken)
+  const publicUrl = getEffectivePublicUrl(profile.qrToken, profile)
   const isActive = profile.qrStatus === 'active'
   const svgId = `qr-svg-${profile.id}`
 

@@ -751,7 +751,7 @@ export function ElderlyListPage() {
             <div className="p-3.5 rounded-xl border border-border bg-muted/20 flex flex-col sm:flex-row items-center gap-4">
               <div className="p-2.5 bg-white rounded-lg border border-border shrink-0 shadow-2xs">
                 <QRCodeSVG
-                  value={getEffectivePublicUrl(selectedProfile.qrToken)}
+                  value={getEffectivePublicUrl(selectedProfile.qrToken, selectedProfile)}
                   size={95}
                   level="H"
                 />

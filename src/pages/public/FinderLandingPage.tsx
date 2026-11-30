@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import {
   Phone,
   MapPin,
@@ -19,7 +19,10 @@ import {
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/Card'
-import { getPublicElderlyByToken } from '../../services/qr/qrService'
+import {
+  getPublicElderlyByToken,
+  decodePublicElderlyPayload,
+} from '../../services/qr/qrService'
 import { getLocalElderlyRecords } from '../../services/elderly/elderlyService'
 import { submitFoundLocationReport } from '../../services/reports/reportService'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
@@ -27,9 +30,13 @@ import type { PublicElderlyView } from '../../types'
 
 export function FinderLandingPage() {
   const { token } = useParams<{ token: string }>()
+  const [searchParams] = useSearchParams()
 
-  const [publicData, setPublicData] = useState<PublicElderlyView | null>(null)
-  const [isLoadingProfile, setIsLoadingProfile] = useState(true)
+  const encodedParam = searchParams.get('d')
+  const initialDecoded = encodedParam ? decodePublicElderlyPayload(encodedParam) : null
+
+  const [publicData, setPublicData] = useState<PublicElderlyView | null>(initialDecoded)
+  const [isLoadingProfile, setIsLoadingProfile] = useState<boolean>(!initialDecoded)
 
   // Geolocation state
   const [isLocating, setIsLocating] = useState(false)
@@ -45,7 +52,7 @@ export function FinderLandingPage() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [copiedCoords, setCopiedCoords] = useState(false)
 
-  // Fetch live public profile from Firestore
+  // Fetch live public profile from Firestore with strict timeout & local fallback
   useEffect(() => {
     let isMounted = true
 
@@ -55,16 +62,32 @@ export function FinderLandingPage() {
         return
       }
 
-      setIsLoadingProfile(true)
+      // If we don't have decoded data yet, show loading spinner
+      if (!initialDecoded) {
+        setIsLoadingProfile(true)
+      }
+
       try {
-        const liveDoc = await getPublicElderlyByToken(token)
+        const liveDoc = await Promise.race([
+          getPublicElderlyByToken(token),
+          new Promise<null>((_, reject) =>
+            setTimeout(() => reject(new Error('Profile fetch timeout')), 2000),
+          ),
+        ])
         if (liveDoc && isMounted) {
           setPublicData(liveDoc)
           setIsLoadingProfile(false)
           return
         }
       } catch {
-        // Fallback to mock profile if offline or in simulated demo mode
+        // Fallback to URL payload, local registry, or mock profiles
+      }
+
+      // If we already have decoded payload from URL query parameter, use it
+      if (initialDecoded && isMounted) {
+        setPublicData(initialDecoded)
+        setIsLoadingProfile(false)
+        return
       }
 
       // Fallback to locally registered or sample profile if token matches
@@ -89,7 +112,7 @@ export function FinderLandingPage() {
     return () => {
       isMounted = false
     }
-  }, [token])
+  }, [token, initialDecoded])
 
   // Request browser geolocation
   const handleGetLocation = () => {
