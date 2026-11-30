@@ -51,6 +51,7 @@ export function FinderLandingPage() {
   const [reportSubmitted, setReportSubmitted] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [copiedCoords, setCopiedCoords] = useState(false)
+  const [geoNotice, setGeoNotice] = useState<string | null>(null)
   const hasAutoRequestedLocation = useRef(false)
 
   // Fetch live public profile from Firestore with strict timeout & local fallback
@@ -115,17 +116,53 @@ export function FinderLandingPage() {
     }
   }, [token, initialDecoded])
 
-  // Request browser geolocation
+  // Request browser geolocation with seamless network IP location fallback
   const handleGetLocation = () => {
     setGeoError(null)
-    if (!navigator.geolocation) {
-      setGeoError(
-        'Geolocation is not supported by this browser. Please call the caregiver directly to report your location.',
-      )
+    setGeoNotice(null)
+    setIsLocating(true)
+
+    const fallbackToNetworkLocation = async () => {
+      try {
+        const res = await fetch('https://ipwho.is/', { cache: 'no-store' })
+        const data = await res.json()
+        if (
+          data &&
+          data.success &&
+          typeof data.latitude === 'number' &&
+          typeof data.longitude === 'number'
+        ) {
+          setGpsCoords({
+            lat: data.latitude,
+            lng: data.longitude,
+            accuracy: 1000,
+          })
+          setIsLocating(false)
+          setGeoNotice(
+            `Location pin acquired via mobile network (${data.city || data.region || 'Nearby'}). You can send this location pin to the caregiver now.`,
+          )
+          return true
+        }
+      } catch {
+        // Fallback failed
+      }
+      return false
+    }
+
+    // If on insecure HTTP or unsupported origin, fall back immediately to network location
+    if (!navigator.geolocation || (typeof window !== 'undefined' && !window.isSecureContext)) {
+      fallbackToNetworkLocation().then((success) => {
+        if (!success) {
+          setIsLocating(false)
+          setGeoError(
+            'Unable to detect GPS on this network. Please call the caregiver directly using the button above.',
+          )
+        }
+      })
       return
     }
 
-    setIsLocating(true)
+    // Attempt hardware GPS in secure contexts (HTTPS / localhost)
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setGpsCoords({
@@ -134,14 +171,15 @@ export function FinderLandingPage() {
           accuracy: position.coords.accuracy,
         })
         setIsLocating(false)
+        setGeoNotice(null)
       },
-      (error) => {
+      async (error) => {
+        // If hardware GPS was blocked or timed out, attempt network location fallback
+        const success = await fallbackToNetworkLocation()
+        if (success) return
+
         setIsLocating(false)
-        if (typeof window !== 'undefined' && !window.isSecureContext) {
-          setGeoError(
-            'Location access is restricted because mobile browsers require a secure HTTPS connection for GPS over Wi-Fi. You can still assist this senior immediately by calling their caregiver directly below.',
-          )
-        } else if (error.code === error.PERMISSION_DENIED) {
+        if (error.code === error.PERMISSION_DENIED) {
           setGeoError(
             'Location permission was denied. If you wish to transmit your location, please enable location permissions in your browser address bar and tap "Retry GPS", or call the caregiver directly.',
           )
@@ -153,7 +191,7 @@ export function FinderLandingPage() {
       },
       {
         enableHighAccuracy: true,
-        timeout: 12000,
+        timeout: 10000,
         maximumAge: 0,
       },
     )
@@ -458,6 +496,13 @@ export function FinderLandingPage() {
               {submitError && (
                 <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
                   {submitError}
+                </div>
+              )}
+
+              {geoNotice && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{geoNotice}</span>
                 </div>
               )}
 
