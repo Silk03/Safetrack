@@ -15,7 +15,7 @@ import { Button } from '../ui/Button'
 import { Badge } from '../ui/Badge'
 import { downloadSvg, downloadPng } from '../../utils/qrExport'
 import { copyTextToClipboard } from '../../utils/clipboard'
-import { getEffectivePublicUrl, getDevHostIp } from '../../services/qr/qrService'
+import { getEffectivePublicUrl, getDevHostIp, getDevHttpsPort } from '../../services/qr/qrService'
 import type { ElderlyProfile } from '../../types'
 
 interface ElderlyQrModalProps {
@@ -47,7 +47,8 @@ export function ElderlyQrModal({
   const publicUrl = getEffectivePublicUrl(profile.qrToken, profile)
   const svgId = `elderly-qr-${profile.id}`
   const hostPort =
-    typeof window !== 'undefined' && window.location.port ? window.location.port : '5173'
+    getDevHttpsPort() ||
+    (typeof window !== 'undefined' && window.location.port ? window.location.port : '5173')
 
   const showFeedback = (msg: string) => {
     setFeedback(msg)

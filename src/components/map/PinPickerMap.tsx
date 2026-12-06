@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
-import { Crosshair, Move, Maximize2, Minimize2 } from 'lucide-react'
+import { Crosshair, Move, Maximize2, Minimize2, Search, MapPin } from 'lucide-react'
 import {
   OSM_TILE_OPTIONS,
   OSM_TILE_URL,
   SHARED_LEAFLET_MAP_OPTIONS,
   observeMapResize,
 } from './leafletConfig'
+
+interface NominatimResult {
+  place_id: number
+  display_name: string
+  lat: string
+  lon: string
+}
 
 interface PinPickerMapProps {
   latitude: number
@@ -38,6 +45,10 @@ export function PinPickerMap({
   const hasUserAdjustedViewRef = useRef(false)
   const isProgrammaticMoveRef = useRef(false)
   const [isExpanded, setIsExpanded] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<NominatimResult[]>([])
+  const [isSearching, setIsSearching] = useState(false)
+  const [searchMessage, setSearchMessage] = useState<string | null>(null)
 
   useEffect(() => {
     onPinChangeRef.current = onPinChange
@@ -179,8 +190,131 @@ export function PinPickerMap({
     })
   }
 
+  const handleSearchPlace = async () => {
+    const query = searchQuery.trim()
+    if (!query) {
+      setSearchMessage('Enter a town, barangay, or landmark name to search.')
+      setSearchResults([])
+      return
+    }
+
+    setIsSearching(true)
+    setSearchMessage(null)
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query)}`,
+        { headers: { Accept: 'application/json' } },
+      )
+      if (!res.ok) {
+        throw new Error(`Search failed (${res.status})`)
+      }
+      const data = (await res.json()) as NominatimResult[]
+      if (!Array.isArray(data) || data.length === 0) {
+        setSearchResults([])
+        setSearchMessage('No matching places found. Try a town or landmark name, or tap the map directly.')
+      } else {
+        setSearchResults(data)
+      }
+    } catch {
+      setSearchResults([])
+      setSearchMessage('Place search is temporarily unavailable. You can zoom and tap directly on the map.')
+    } finally {
+      setIsSearching(false)
+    }
+  }
+
+  const handleSelectSearchResult = (result: NominatimResult) => {
+    const lat = Number(result.lat)
+    const lng = Number(result.lon)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
+
+    const map = mapRef.current
+    const marker = markerRef.current
+    const circle = circleRef.current
+    const nextLatLng = L.latLng(lat, lng)
+
+    if (marker && circle && map) {
+      marker.setLatLng(nextLatLng)
+      circle.setLatLng(nextLatLng)
+      circle.setRadius(15)
+      isManualPinUpdateRef.current = true
+      isProgrammaticMoveRef.current = true
+      hasUserAdjustedViewRef.current = true
+      map.stop()
+      map.setView(nextLatLng, 16, { animate: true })
+      map.once('moveend', () => {
+        isProgrammaticMoveRef.current = false
+      })
+    }
+
+    setSearchResults([])
+    setSearchMessage(null)
+    onPinChangeRef.current(lat, lng)
+  }
+
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
+      {/* Place / Town / Landmark Search */}
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                if (searchMessage) setSearchMessage(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void handleSearchPlace()
+                }
+              }}
+              placeholder="Search town, barangay, or landmark (e.g. Calumpit)..."
+              aria-label="Search town, barangay, or landmark on map"
+              className="w-full min-h-[44px] pl-8 pr-3 py-2 text-xs rounded-lg border border-input bg-card text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleSearchPlace()}
+            disabled={isSearching}
+            className="min-h-[44px] px-3 rounded-lg bg-secondary text-secondary-foreground hover:bg-muted border border-border text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+          >
+            {isSearching ? 'Searching...' : 'Find'}
+          </button>
+        </div>
+
+        {searchMessage && (
+          <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-lg px-2.5 py-1.5">
+            {searchMessage}
+          </p>
+        )}
+
+        {searchResults.length > 0 && (
+          <ul
+            role="listbox"
+            aria-label="Matching map locations"
+            className="rounded-lg border border-border bg-card divide-y divide-border shadow-sm max-h-44 overflow-y-auto"
+          >
+            {searchResults.map((result) => (
+              <li key={result.place_id}>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSearchResult(result)}
+                  className="w-full min-h-[44px] px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-start gap-2 transition-colors cursor-pointer"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-primary shrink-0 mt-0.5" />
+                  <span className="leading-snug">{result.display_name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       <div
         className="relative isolate z-0 w-full rounded-xl overflow-hidden border border-border bg-muted/30 transition-[height] duration-200"
         style={{ height: isExpanded ? expandedHeight : height }}

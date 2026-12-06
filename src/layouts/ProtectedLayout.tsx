@@ -4,19 +4,21 @@ import { Shield } from 'lucide-react'
 import { Sidebar } from '../components/layout/Sidebar'
 import { TopNav } from '../components/layout/TopNav'
 import { useAuth } from '../hooks/useAuth'
-import { subscribeToLocationReports } from '../services/reports/reportService'
+import {
+  subscribeToLocationReports,
+  getInitialStarterReports,
+} from '../services/reports/reportService'
 import {
   subscribeToElderlyList,
   getLocalElderlyRecords,
 } from '../services/elderly/elderlyService'
-import { MOCK_LOCATION_REPORTS } from '../utils/mockData'
 import { getActivePendingReports } from '../utils/reportVisibility'
 import type { ElderlyProfile, LocationReport } from '../types'
 
 export function ProtectedLayout() {
   const { user, loading, logout } = useAuth()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
+  const [reports, setReports] = useState<LocationReport[]>(getInitialStarterReports)
   const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
   const navigate = useNavigate()
 
@@ -26,8 +28,8 @@ export function ProtectedLayout() {
       (liveReports) => {
         setReports(liveReports)
       },
-      () => {
-        setReports(MOCK_LOCATION_REPORTS)
+      (error) => {
+        console.warn('Layout reports subscription notice (continuing with local/API sync):', error)
       },
     )
     const unsubscribeElderly = subscribeToElderlyList(

@@ -4,6 +4,7 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  writeBatch,
   deleteField,
   query,
   orderBy,
@@ -17,8 +18,21 @@ import type { LocationReport, ReportStatus } from '../../types'
 const REPORTS_COLLECTION = 'location_reports'
 const LOCAL_REPORTS_STORAGE_KEY = 'safetrack_location_reports'
 const DELETED_ELDERLY_REFS_KEY = 'safetrack_deleted_elderly_refs'
+const CLEARED_MOCK_REPORTS_KEY = 'safetrack_cleared_mock_reports'
 
-let latestKnownReports: LocationReport[] = [...MOCK_LOCATION_REPORTS]
+const areMockReportsCleared = (): boolean => {
+  if (typeof window === 'undefined') return false
+  try {
+    return localStorage.getItem(CLEARED_MOCK_REPORTS_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export const getInitialStarterReports = (): LocationReport[] =>
+  areMockReportsCleared() ? [] : MOCK_LOCATION_REPORTS
+
+let latestKnownReports: LocationReport[] = getInitialStarterReports()
 
 const getDeletedElderlyRefs = (): string[] => {
   if (typeof window === 'undefined') return []
@@ -261,8 +275,10 @@ export const submitFoundLocationReport = async (reportData: {
     qrToken: reportData.qrToken,
     latitude: reportData.latitude,
     longitude: reportData.longitude,
-    accuracy: reportData.accuracy,
-    finderMessage: reportData.finderMessage,
+    ...(reportData.accuracy !== undefined && Number.isFinite(reportData.accuracy)
+      ? { accuracy: reportData.accuracy }
+      : {}),
+    finderMessage: reportData.finderMessage ?? '',
     status: 'pending',
     createdAt: now,
   }
@@ -303,21 +319,38 @@ export const submitFoundLocationReport = async (reportData: {
 }
 
 /**
+ * Fetch cross-device reports from the Vite dev server API (/api/reports).
+ * Returns null if the endpoint is unavailable or returns non-JSON (e.g. production hosting).
+ */
+const fetchApiReports = async (): Promise<LocationReport[] | null> => {
+  if (typeof fetch === 'undefined') return null
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1500)
+  try {
+    const res = await fetch('/api/reports', {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+    const contentType = res.headers.get('content-type') || ''
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as { reports?: unknown }
+      if (data && Array.isArray(data.reports)) {
+        return data.reports as LocationReport[]
+      }
+    }
+  } catch {
+    // Dev API unavailable or timed out
+  } finally {
+    clearTimeout(timer)
+  }
+  return null
+}
+
+/**
  * Caregiver fetch of all location reports
  */
 export const getLocationReports = async (): Promise<LocationReport[]> => {
-  let apiReports: LocationReport[] = []
-  try {
-    const res = await fetch('/api/reports')
-    if (res.ok) {
-      const data = await res.json()
-      if (data && Array.isArray(data.reports)) {
-        apiReports = data.reports
-      }
-    }
-  } catch (e) {
-    console.warn('Could not fetch from /api/reports:', e)
-  }
+  const apiReports = (await fetchApiReports()) ?? []
 
   let firestoreReports: LocationReport[] = []
   try {
@@ -339,7 +372,7 @@ export const getLocationReports = async (): Promise<LocationReport[]> => {
   }
 
   const local = getLocalLocationReports()
-  return mergeReportArrays(MOCK_LOCATION_REPORTS, local, apiReports, firestoreReports)
+  return mergeReportArrays(getInitialStarterReports(), local, apiReports, firestoreReports)
 }
 
 /**
@@ -352,17 +385,19 @@ export const getLocationReports = async (): Promise<LocationReport[]> => {
 export const subscribeToLocationReports = (
   callback: (reports: LocationReport[]) => void,
   onError?: (error: Error) => void,
+  onInitialSync?: () => void,
 ): (() => void) => {
   let apiReports: LocationReport[] = []
   let firestoreReports: LocationReport[] = []
   let isUnsubscribed = false
   let lastBroadcastSignature = ''
+  let hasNotifiedInitialSync = false
 
   const broadcast = () => {
     if (isUnsubscribed) return
     const local = getLocalLocationReports()
     const merged = mergeReportArrays(
-      MOCK_LOCATION_REPORTS,
+      getInitialStarterReports(),
       local,
       apiReports,
       firestoreReports,
@@ -379,60 +414,70 @@ export const subscribeToLocationReports = (
   // 1. Cross-device poll from Vite API
   const syncFromApi = async () => {
     if (isUnsubscribed) return
-    try {
-      const res = await fetch('/api/reports')
-      if (res.ok) {
-        const json = await res.json()
-        if (json && Array.isArray(json.reports)) {
-          apiReports = json.reports
-          broadcast()
-        }
-      }
-    } catch {
-      // Local fallback
+    const fetched = await fetchApiReports()
+    if (isUnsubscribed) return
+    if (fetched !== null) {
+      apiReports = fetched
+    }
+    broadcast()
+    if (!hasNotifiedInitialSync) {
+      hasNotifiedInitialSync = true
+      onInitialSync?.()
     }
   }
 
-  syncFromApi()
-  const intervalId = setInterval(syncFromApi, 1500)
+  void syncFromApi()
+  const intervalId = setInterval(() => {
+    void syncFromApi()
+  }, 1500)
 
   // 2. Local window event listener
   const handleLocalUpdate = () => {
     broadcast()
-    syncFromApi()
+    void syncFromApi()
+  }
+  const handleReportsCleared = () => {
+    apiReports = []
+    firestoreReports = []
+    broadcast()
   }
   window.addEventListener('safetrack_reports_updated', handleLocalUpdate)
+  window.addEventListener('safetrack_reports_cleared', handleReportsCleared)
   window.addEventListener('safetrack-elderly-updated', handleLocalUpdate)
   window.addEventListener('storage', handleLocalUpdate)
 
-  // 3. Remote Firestore onSnapshot listener
+  // 3. Remote Firestore onSnapshot listener (only when authenticated per firestore.rules)
   let unsubscribeFirestore = () => {}
-  try {
-    const q = query(collection(db, REPORTS_COLLECTION), orderBy('createdAt', 'desc'))
-    unsubscribeFirestore = onSnapshot(
-      q,
-      (snapshot) => {
-        firestoreReports = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<LocationReport, 'id'>),
-        }))
-        broadcast()
-      },
-      (error) => {
-        console.warn('Firestore location reports listener warning:', error)
-        if (onError) {
-          onError(error)
-        }
-      },
-    )
-  } catch (err) {
-    console.warn('Firestore onSnapshot init error:', err)
+  if (auth.currentUser) {
+    try {
+      const q = query(collection(db, REPORTS_COLLECTION), orderBy('createdAt', 'desc'))
+      unsubscribeFirestore = onSnapshot(
+        q,
+        (snapshot) => {
+          firestoreReports = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<LocationReport, 'id'>),
+          }))
+          broadcast()
+        },
+        (error) => {
+          console.warn('Firestore location reports listener warning:', error)
+          broadcast()
+          if (onError) {
+            onError(error)
+          }
+        },
+      )
+    } catch (err) {
+      console.warn('Firestore onSnapshot init error:', err)
+    }
   }
 
   return () => {
     isUnsubscribed = true
     clearInterval(intervalId)
     window.removeEventListener('safetrack_reports_updated', handleLocalUpdate)
+    window.removeEventListener('safetrack_reports_cleared', handleReportsCleared)
     window.removeEventListener('safetrack-elderly-updated', handleLocalUpdate)
     window.removeEventListener('storage', handleLocalUpdate)
     unsubscribeFirestore()
@@ -487,4 +532,68 @@ export const updateReportStatusInFirestore = async (
   ]).catch((firestoreErr) => {
     console.warn('Firestore updateDoc skipped or offline:', firestoreErr)
   })
+}
+
+/**
+ * Wipe all local, cross-device dev API, and (when authenticated) Firestore location reports.
+ */
+export const clearAllLocationReports = async (): Promise<void> => {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(CLEARED_MOCK_REPORTS_KEY, 'true')
+      localStorage.setItem(LOCAL_REPORTS_STORAGE_KEY, '[]')
+      localStorage.removeItem(DELETED_ELDERLY_REFS_KEY)
+    } catch (err) {
+      console.warn('Failed to clear local location reports:', err)
+    }
+    latestKnownReports = []
+    window.dispatchEvent(new CustomEvent('safetrack_reports_cleared'))
+  }
+
+  try {
+    await fetch('/api/reports?all=true', { method: 'DELETE' })
+  } catch (apiErr) {
+    console.warn('Cross-device reports API clear warning:', apiErr)
+  }
+
+  if (!auth.currentUser) {
+    return
+  }
+
+  try {
+    const snapshot = await Promise.race([
+      getDocs(collection(db, REPORTS_COLLECTION)),
+      new Promise<null>((_, reject) =>
+        setTimeout(() => reject(new Error('Firestore clear fetch timeout')), 2500),
+      ),
+    ])
+    if (snapshot && !snapshot.empty) {
+      const docs = snapshot.docs
+      for (let i = 0; i < docs.length; i += 400) {
+        const batch = writeBatch(db)
+        docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref))
+        await Promise.race([
+          batch.commit(),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('Firestore clear batch timeout')), 2500),
+          ),
+        ])
+      }
+    }
+  } catch (firestoreErr) {
+    console.warn('Firestore reports clear warning:', firestoreErr)
+  }
+}
+
+/**
+ * Restore built-in starter sample location reports after clearing.
+ */
+export const restoreSampleLocationReports = (): void => {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.removeItem(CLEARED_MOCK_REPORTS_KEY)
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent('safetrack_reports_updated'))
 }

@@ -24,6 +24,7 @@ import {
 import {
   generateSecureQrToken,
   getDevHostIp,
+  getDevHttpsPort,
   setDevHostIp,
 } from '../../services/qr/qrService'
 import type { ElderlyProfile } from '../../types'
@@ -45,6 +46,11 @@ export function QrManagementPage() {
   const [selectedForRevoke, setSelectedForRevoke] = useState<ElderlyProfile | null>(null)
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [hostIp, setHostIp] = useState<string>(getDevHostIp)
+  const devHttpsPort = getDevHttpsPort()
+  const qrDisplayPort =
+    devHttpsPort || (typeof window !== 'undefined' && window.location.port ? window.location.port : '5173')
+  const isHttpsQrActive =
+    Boolean(devHttpsPort) || (typeof window !== 'undefined' && window.location.protocol === 'https:')
   const [isEditingIp, setIsEditingIp] = useState(false)
   const [ipDraft, setIpDraft] = useState<string>(getDevHostIp)
 
@@ -184,12 +190,13 @@ export function QrManagementPage() {
         <div className="flex items-start sm:items-center gap-2">
           <Smartphone className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
           <span>
-            <strong>Phone Camera Scanning Enabled:</strong> QR codes encode your local Wi-Fi IP (
+            <strong>Phone Camera Scanning Enabled:</strong> QR codes encode your{' '}
+            {isHttpsQrActive ? 'HTTPS' : 'local'} Wi-Fi link (
             <span className="font-mono font-bold">
-              {hostIp}:{typeof window !== 'undefined' && window.location.port ? window.location.port : '5173'}
+              {isHttpsQrActive ? 'https' : 'http'}://{hostIp}:{qrDisplayPort}
             </span>
-            ) with offline emergency data fallback so smartphones on your Wi-Fi can scan and open the finder page immediately.
-            {typeof window !== 'undefined' && window.location.protocol === 'http:' && (
+            ) so smartphones on your Wi-Fi automatically prompt for real GPS upon scanning.
+            {!isHttpsQrActive && (
               <span className="block mt-0.5 text-[11px] opacity-90">
                 For exact phone GPS over Wi-Fi, run <code className="font-mono font-semibold">npm run dev:https</code> so the QR link uses HTTPS.
               </span>

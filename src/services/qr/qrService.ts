@@ -223,6 +223,11 @@ export const getDevHostIp = (): string => {
   return DEFAULT_LAN_IP
 }
 
+export const getDevHttpsPort = (): string => {
+  const port = typeof __SAFE_DEV_HTTPS_PORT__ !== 'undefined' ? __SAFE_DEV_HTTPS_PORT__ : ''
+  return port.trim()
+}
+
 /**
  * Updates (or clears) the local Wi-Fi / LAN IP override for phone QR scans
  */
@@ -304,11 +309,24 @@ export const getEffectivePublicUrl = (
   if (envUrl) {
     baseUrl = `${envUrl.replace(/\/$/, '')}/s/${qrToken}`
   } else if (typeof window !== 'undefined') {
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+    const isLoopback =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+    const devHttpsPort = getDevHttpsPort()
+    const useCompanionHttps =
+      !forceProtocol && window.location.protocol === 'http:' && Boolean(devHttpsPort)
+
+    if (isLoopback) {
       const devIp = getDevHostIp()
-      const port = window.location.port ? `:${window.location.port}` : ':5173'
-      const protocol = forceProtocol || window.location.protocol || 'http:'
+      const protocol =
+        forceProtocol || (useCompanionHttps ? 'https:' : window.location.protocol || 'http:')
+      const port = useCompanionHttps
+        ? `:${devHttpsPort}`
+        : window.location.port
+          ? `:${window.location.port}`
+          : ':5173'
       baseUrl = `${protocol}//${devIp}${port}/s/${qrToken}`
+    } else if (useCompanionHttps) {
+      baseUrl = `https://${window.location.hostname}:${devHttpsPort}/s/${qrToken}`
     } else {
       baseUrl = `${window.location.origin}/s/${qrToken}`
     }

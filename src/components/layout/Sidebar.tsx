@@ -48,7 +48,7 @@ export function Sidebar({ isOpen, onClose, pendingReportsCount = 1, onLogout, us
       {/* Sidebar Container */}
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-card transition-transform duration-200 ease-in-out md:static md:translate-x-0',
+          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-card transition-transform duration-200 ease-in-out md:sticky md:top-0 md:h-screen md:shrink-0 md:translate-x-0',
           isOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
@@ -134,7 +134,7 @@ export function Sidebar({ isOpen, onClose, pendingReportsCount = 1, onLogout, us
             <button
               type="button"
               onClick={onLogout}
-              className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-destructive transition-colors cursor-pointer"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-destructive transition-colors cursor-pointer"
               title="Sign Out"
               aria-label="Sign Out"
             >

@@ -10,6 +10,7 @@ import {
   Navigation,
   AlertTriangle,
   RotateCcw,
+  Trash2,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
@@ -20,13 +21,15 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import {
   subscribeToLocationReports,
   updateReportStatusInFirestore,
+  clearAllLocationReports,
+  restoreSampleLocationReports,
+  getInitialStarterReports,
 } from '../../services/reports/reportService'
 import {
   subscribeToElderlyList,
   getLocalElderlyRecords,
 } from '../../services/elderly/elderlyService'
 import { playAlertChime } from '../../utils/audioAlert'
-import { MOCK_LOCATION_REPORTS } from '../../utils/mockData'
 import {
   getActiveMapReports,
   isReportForDeactivatedPatient,
@@ -36,10 +39,13 @@ import type { ElderlyProfile, LocationReport, ReportStatus } from '../../types'
 
 export function ReportsPage() {
   const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
-  const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
+  const [reports, setReports] = useState<LocationReport[]>(getInitialStarterReports)
+  const [isMapSyncing, setIsMapSyncing] = useState(true)
   const [selectedMapReportId, setSelectedMapReportId] = useState<string | null>(null)
   const [mapFocusKey, setMapFocusKey] = useState(0)
   const [modalReport, setModalReport] = useState<LocationReport | null>(null)
+  const [isClearModalOpen, setIsClearModalOpen] = useState(false)
+  const [isClearingReports, setIsClearingReports] = useState(false)
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [statusNotification, setStatusNotification] = useState<{
@@ -96,8 +102,10 @@ export function ReportsPage() {
         isInitialMount.current = false
       },
       (error) => {
-        console.warn('Real-time reports listener fallback to mock:', error)
-        setReports(MOCK_LOCATION_REPORTS)
+        console.warn('Real-time reports listener notice (continuing with local/API sync):', error)
+      },
+      () => {
+        setIsMapSyncing(false)
       },
     )
 
@@ -189,6 +197,23 @@ export function ReportsPage() {
     mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
+  const handleClearAllReports = async () => {
+    setIsClearingReports(true)
+    try {
+      await clearAllLocationReports()
+      setReports([])
+      setModalReport(null)
+      setSelectedMapReportId(null)
+      setIsClearModalOpen(false)
+      setStatusNotification({
+        type: 'success',
+        message: 'Cleared all location reports for a fresh start.',
+      })
+    } finally {
+      setIsClearingReports(false)
+    }
+  }
+
   const pendingCount = reports.filter((r) => r.status === 'pending').length
   const contactedCount = reports.filter((r) => r.status === 'contacted').length
   const resolvedCount = reports.filter((r) => r.status === 'resolved').length
@@ -205,7 +230,7 @@ export function ReportsPage() {
             Review reported found locations, timestamps, finder messages, and update incident statuses in real time.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge variant="pending" className="text-xs">
             {pendingCount} Pending
           </Badge>
@@ -215,6 +240,18 @@ export function ReportsPage() {
           <Badge variant="resolved" className="text-xs">
             {resolvedCount} Resolved
           </Badge>
+          {reports.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-h-[44px] px-3 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive border-destructive/30"
+              onClick={() => setIsClearModalOpen(true)}
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Clear All</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -299,6 +336,7 @@ export function ReportsPage() {
               reports={activeMapReports}
               selectedReportId={effectiveSelectedMapReportId ?? undefined}
               focusKey={mapFocusKey}
+              isLoading={isMapSyncing}
               onSelectReport={(r) => {
                 setSelectedMapReportId(r.id)
                 setModalReport(r)
@@ -329,11 +367,21 @@ export function ReportsPage() {
         </CardHeader>
         <CardContent>
           {filteredReports.length === 0 ? (
-            <EmptyState
-              icon={<MapPin className="w-6 h-6" />}
-              title="No reports match your filters"
-              description="Try adjusting your status filter or search keyword to view location records."
-            />
+            reports.length === 0 ? (
+              <EmptyState
+                icon={<MapPin className="w-6 h-6" />}
+                title="No location reports yet"
+                description="Incoming QR scan location reports from finders will appear here and on the live map."
+                actionLabel="Load Sample Reports"
+                onAction={restoreSampleLocationReports}
+              />
+            ) : (
+              <EmptyState
+                icon={<MapPin className="w-6 h-6" />}
+                title="No reports match your filters"
+                description="Try adjusting your status filter or search keyword to view location records."
+              />
+            )
           ) : (
             <div className="divide-y divide-border">
               {filteredReports.map((report) => {
@@ -471,6 +519,44 @@ export function ReportsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Clear All Reports Confirmation Modal */}
+      <Modal
+        isOpen={isClearModalOpen}
+        onClose={() => setIsClearModalOpen(false)}
+        title="Clear All Location Reports?"
+        description="This will remove all location reports from your local history and dev sync storage so you can start fresh."
+        maxWidth="md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            New QR scans from finders will continue to appear automatically on the live map. You can
+            also restore starter sample reports anytime from the empty state.
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setIsClearModalOpen(false)}
+              className="min-h-[44px] px-4 text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={handleClearAllReports}
+              isLoading={isClearingReports}
+              className="min-h-[44px] px-4 text-xs"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Yes, Clear All Reports</span>
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Modal Detail */}
       {modalReport && (

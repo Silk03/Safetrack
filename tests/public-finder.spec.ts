@@ -26,32 +26,49 @@ test.describe('Public Finder Experience (/s/:token)', () => {
   test('should capture geolocation and submit found-location report to caregiver', async ({
     context,
     page,
+    request,
   }) => {
     // Mock browser geolocation API
     await context.grantPermissions(['geolocation'])
     await context.setGeolocation({ latitude: 14.5995, longitude: 120.9842 })
 
-    await page.goto('/s/st-tok-a9f83e1c-4b2a-4f51-b8ef-88a213e89c10')
+    let createdReportId = ''
 
-    // Click Capture GPS
-    const captureBtn = page.getByRole('button', { name: /Capture My Current GPS Location/i })
-    await captureBtn.click()
+    try {
+      await page.goto('/s/st-tok-a9f83e1c-4b2a-4f51-b8ef-88a213e89c10')
 
-    // Verify coordinates captured indicator
-    await expect(page.getByText(/GPS Location Acquired/i)).toBeVisible()
-    await expect(page.getByText(/14.5995/i)).toBeVisible()
+      // Click Capture GPS
+      const captureBtn = page.getByRole('button', { name: /Capture My Current GPS Location/i })
+      await captureBtn.click()
 
-    // Enter optional message
-    const messageInput = page.getByLabel(/Optional Note for Caregiver:/i)
-    await messageInput.fill('Senior is resting safely on a cafe bench with water.')
+      // Verify coordinates captured indicator
+      await expect(page.getByText(/GPS Location Acquired/i)).toBeVisible()
+      await expect(page.getByText(/14.5995/i)).toBeVisible()
 
-    // Submit report
-    const sendBtn = page.getByRole('button', { name: /Send Location Pin to Caregiver/i })
-    await sendBtn.click()
+      // Enter optional message
+      const messageInput = page.getByLabel(/Optional Note for Caregiver:/i)
+      await messageInput.fill('Senior is resting safely on a cafe bench with water.')
 
-    // Verify confirmation message
-    await expect(page.getByRole('heading', { name: /Location Shared with Caregiver!/i })).toBeVisible()
-    await expect(page.getByText(/The caregiver has been alerted with your location pin/i)).toBeVisible()
+      // Submit report and capture created report ID for cleanup
+      const reportApiPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/reports') && res.request().method() === 'POST',
+      )
+      const sendBtn = page.getByRole('button', { name: /Send Location Pin to Caregiver/i })
+      await sendBtn.click()
+      const reportRes = await reportApiPromise
+      if (reportRes.ok()) {
+        const json = (await reportRes.json()) as { report?: { id?: string } }
+        createdReportId = json.report?.id ?? ''
+      }
+
+      // Verify confirmation message
+      await expect(page.getByRole('heading', { name: /Location Shared with Caregiver!/i })).toBeVisible()
+      await expect(page.getByText(/The caregiver has been alerted with your location pin/i)).toBeVisible()
+    } finally {
+      if (createdReportId) {
+        await request.delete(`/api/reports/${encodeURIComponent(createdReportId)}`)
+      }
+    }
   })
 
   test('should display invalid QR screen when token is bogus', async ({ page }) => {
@@ -615,5 +632,107 @@ test.describe('Public Finder Experience (/s/:token)', () => {
     await page.getByRole('button', { name: /Pin Location Manually on Map/i }).click()
     await expect(page.getByText(/Manual map opened\./i)).toBeVisible()
     expect(ipRequestCount).toBe(2)
+  })
+
+  test('should block unadjusted IP-estimate submission and allow searching exact town (Calumpit) on PinPickerMap', async ({
+    page,
+    request,
+  }) => {
+    await page.route('https://ipwho.is/**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          latitude: 14.6042,
+          longitude: 120.9822,
+          city: 'Manila',
+        }),
+      }),
+    )
+
+    await page.route('https://nominatim.openstreetmap.org/search**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            place_id: 1001,
+            display_name: 'Calumpit, Bulacan, Central Luzon, Philippines',
+            lat: '14.9150',
+            lon: '120.7660',
+          },
+        ]),
+      }),
+    )
+
+    await page.addInitScript(() => {
+      const mockGeo = {
+        getCurrentPosition: (_s: PositionCallback, error?: PositionErrorCallback) => {
+          error?.({
+            code: 1,
+            message: 'User denied Geolocation',
+            PERMISSION_DENIED: 1,
+            POSITION_UNAVAILABLE: 2,
+            TIMEOUT: 3,
+          } as GeolocationPositionError)
+        },
+        watchPosition: (_s: PositionCallback, error?: PositionErrorCallback) => {
+          error?.({
+            code: 1,
+            message: 'User denied Geolocation',
+            PERMISSION_DENIED: 1,
+            POSITION_UNAVAILABLE: 2,
+            TIMEOUT: 3,
+          } as GeolocationPositionError)
+          return 1
+        },
+        clearWatch: () => {},
+      }
+      Object.defineProperty(navigator, 'geolocation', {
+        value: mockGeo,
+        configurable: true,
+      })
+    })
+
+    let createdReportId = ''
+
+    try {
+      await page.goto('/s/st-tok-a9f83e1c-4b2a-4f51-b8ef-88a213e89c10')
+      await page.getByRole('button', { name: /Pin Location Manually on Map/i }).click()
+
+      // Unadjusted Manila IP estimate must not be submittable directly
+      const blockedBtn = page.getByRole('button', { name: /Pin Exact Spot on Map First/i })
+      await expect(blockedBtn).toBeVisible()
+      await expect(blockedBtn).toBeDisabled()
+
+      // Search for Calumpit and select it
+      await page.getByLabel(/Search town, barangay, or landmark on map/i).fill('Calumpit')
+      await page.getByRole('button', { name: /^Find$/i }).click()
+      await page.getByRole('button', { name: /Calumpit, Bulacan/i }).click()
+
+      await expect(page.getByText(/14\.91500, 120\.76600/i)).toBeVisible()
+      await expect(page.getByText('Exact Spot Pinned on Map', { exact: true })).toBeVisible()
+
+      const reportApiPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/reports') && res.request().method() === 'POST',
+      )
+      const sendBtn = page.getByRole('button', { name: /Send Location Pin to Caregiver/i })
+      await expect(sendBtn).toBeEnabled()
+      await sendBtn.click()
+      const reportRes = await reportApiPromise
+      if (reportRes.ok()) {
+        const json = (await reportRes.json()) as { report?: { id?: string } }
+        createdReportId = json.report?.id ?? ''
+      }
+
+      await expect(
+        page.getByRole('heading', { name: /Location Shared with Caregiver!/i }),
+      ).toBeVisible()
+    } finally {
+      if (createdReportId) {
+        await request.delete(`/api/reports/${encodeURIComponent(createdReportId)}`)
+      }
+    }
   })
 })

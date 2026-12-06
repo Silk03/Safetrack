@@ -24,8 +24,8 @@ import {
 import {
   subscribeToLocationReports,
   updateReportStatusInFirestore,
+  getInitialStarterReports,
 } from '../../services/reports/reportService'
-import { MOCK_LOCATION_REPORTS } from '../../utils/mockData'
 import {
   getActiveMapReports,
   getActivePendingReports,
@@ -34,9 +34,10 @@ import type { ElderlyProfile, LocationReport } from '../../types'
 
 export function DashboardPage() {
   const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
-  const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
+  const [reports, setReports] = useState<LocationReport[]>(getInitialStarterReports)
   const [selectedReport, setSelectedReport] = useState<LocationReport | null>(null)
   const [isLiveReports, setIsLiveReports] = useState(false)
+  const [isMapSyncing, setIsMapSyncing] = useState(true)
 
   // Subscribe to elderly profiles
   useEffect(() => {
@@ -63,9 +64,10 @@ export function DashboardPage() {
         setIsLiveReports(liveReports.length > 0)
       },
       (error) => {
-        console.warn('Dashboard reports subscription error:', error)
-        setReports(MOCK_LOCATION_REPORTS)
-        setIsLiveReports(false)
+        console.warn('Dashboard reports subscription notice (continuing with local/API sync):', error)
+      },
+      () => {
+        setIsMapSyncing(false)
       },
     )
     return () => unsubscribe()
@@ -284,6 +286,7 @@ export function DashboardPage() {
               <LocationMap
                 reports={activeMapReports}
                 selectedReportId={selectedReport?.id}
+                isLoading={isMapSyncing}
                 onSelectReport={(r) => setSelectedReport(r)}
                 height="360px"
                 emptyMessage="No active unresolved location pins on the map."

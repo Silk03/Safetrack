@@ -86,4 +86,32 @@ test.describe('SafeTrack Caregiver Authentication', () => {
     await page.goto('/login')
     await expect(page).toHaveURL(/.*dashboard/)
   })
+
+  test('should keep Sign Out button pinned within viewport when scrolling tall pages', async ({
+    page,
+  }) => {
+    await page.goto('/login')
+    await page.getByRole('button', { name: /Continue as Demo Caregiver/i }).click()
+    await expect(page).toHaveURL(/.*dashboard/)
+
+    await page.goto('/reports')
+    await expect(
+      page.getByRole('heading', { name: /Location Reports & Live Map/i }),
+    ).toBeVisible()
+
+    // Scroll to the bottom of a tall page
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    await page.waitForTimeout(200)
+
+    const signOutBtn = page.getByRole('button', { name: /Sign Out/i })
+    await expect(signOutBtn).toBeVisible()
+    const viewport = page.viewportSize()
+    const box = await signOutBtn.boundingBox()
+    expect(viewport).not.toBeNull()
+    expect(box).not.toBeNull()
+    expect(box!.y).toBeGreaterThanOrEqual(0)
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
+    expect(box!.width).toBeGreaterThanOrEqual(44)
+    expect(box!.height).toBeGreaterThanOrEqual(44)
+  })
 })

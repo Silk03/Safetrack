@@ -139,6 +139,7 @@ export function FinderLandingPage() {
   }, [token, initialDecoded])
 
   const isActiveProfile = publicData?.qrStatus === 'active'
+  const isUnconfirmedApprox = gpsCoords?.source === 'ip-approx'
 
   // Automatically ask for location permission when senior assistance profile is active
   useEffect(() => {
@@ -156,7 +157,7 @@ export function FinderLandingPage() {
   // Handle report submission to Firestore
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!gpsCoords || !token || !publicData) return
+    if (!gpsCoords || !token || !publicData || gpsCoords.source === 'ip-approx') return
 
     setIsSubmittingReport(true)
     setSubmitError(null)
@@ -591,16 +592,29 @@ export function FinderLandingPage() {
                     />
                   </div>
 
+                  {/* Guard against submitting unadjusted IP-city estimate */}
+                  {isUnconfirmedApprox && (
+                    <div
+                      role="alert"
+                      className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 font-medium leading-relaxed"
+                    >
+                      Showing approximate IP city only (not your real spot). Search your town/street above or tap/drag the red pin to your exact location before sending.
+                    </div>
+                  )}
+
                   {/* Send report button */}
                   <Button
                     type="submit"
                     variant="primary"
                     size="lg"
                     className="w-full min-h-[50px] font-bold"
+                    disabled={isUnconfirmedApprox}
                     isLoading={isSubmittingReport}
                   >
                     <Send className="w-4 h-4 mr-2" />
-                    Send Location Pin to Caregiver
+                    {isUnconfirmedApprox
+                      ? 'Pin Exact Spot on Map First'
+                      : 'Send Location Pin to Caregiver'}
                   </Button>
                 </form>
               )}

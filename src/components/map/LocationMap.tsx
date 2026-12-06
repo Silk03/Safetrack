@@ -13,6 +13,7 @@ interface LocationMapProps {
   reports: LocationReport[]
   selectedReportId?: string
   focusKey?: number
+  isLoading?: boolean
   onSelectReport?: (report: LocationReport) => void
   center?: [number, number]
   zoom?: number
@@ -145,6 +146,7 @@ export function LocationMap({
   reports,
   selectedReportId,
   focusKey = 0,
+  isLoading = false,
   onSelectReport,
   center = [14.8358, 120.8142], // Default Bulacan region
   zoom = 13,
@@ -157,6 +159,7 @@ export function LocationMap({
   const reportsRef = useRef<LocationReport[]>(reports)
   const onSelectReportRef = useRef(onSelectReport)
   const hasAutoFittedRef = useRef(false)
+  const knownReportIdsRef = useRef<Set<string>>(new Set())
   const prevSelectionKeyRef = useRef<string | undefined>(undefined)
   const [currentZoom, setCurrentZoom] = useState<number>(zoom)
 
@@ -197,6 +200,7 @@ export function LocationMap({
       mapInstanceRef.current = null
       markersRef.current = {}
       hasAutoFittedRef.current = false
+      knownReportIdsRef.current = new Set()
       prevSelectionKeyRef.current = undefined
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,6 +224,8 @@ export function LocationMap({
     if (!map) return
 
     const nextIds = new Set(reports.map((r) => r.id))
+    const newlyAddedReports = reports.filter((r) => !knownReportIdsRef.current.has(r.id))
+    knownReportIdsRef.current = nextIds
 
     for (const id of Object.keys(markersRef.current)) {
       if (!nextIds.has(id)) {
@@ -253,6 +259,7 @@ export function LocationMap({
           existing.marker.setIcon(buildMarkerIcon(report, isSelected))
           existing.marker.setPopupContent(buildPopupHtml(report))
           existing.marker.setZIndexOffset(zIndexOffset)
+          existing.marker.getElement()?.setAttribute('title', `${report.elderlyName} (${statusMeta.label})`)
           existing.signature = signature
         }
       } else {
@@ -279,12 +286,24 @@ export function LocationMap({
       bounds.extend([report.latitude, report.longitude])
     })
 
-    // Auto-fit bounds ONLY once on initial non-empty load so user zoom/pan is never hijacked
-    if (reports.length > 0 && !hasAutoFittedRef.current && !selectedReportId) {
-      hasAutoFittedRef.current = true
-      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15, animate: false })
+    // Fit bounds on initial non-empty load (once initial sync completes), or when a newly arrived
+    // pin is outside the viewport, without touching user zoom/pan during routine background polling.
+    if (!isLoading && reports.length > 0 && !selectedReportId) {
+      if (!hasAutoFittedRef.current) {
+        hasAutoFittedRef.current = true
+        map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15, animate: false })
+      } else if (newlyAddedReports.length > 0) {
+        const currentBounds = map.getBounds()
+        const hasOffscreenNewPin = newlyAddedReports.some(
+          (r) => !currentBounds.contains([r.latitude, r.longitude]),
+        )
+        if (hasOffscreenNewPin) {
+          map.stop()
+          map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15, animate: true })
+        }
+      }
     }
-  }, [reports, selectedReportId])
+  }, [reports, selectedReportId, isLoading])
 
   // Center on newly selected report without resetting on background report polls
   useEffect(() => {
@@ -330,7 +349,7 @@ export function LocationMap({
       )}
 
       {/* Floating Fit All Action Button */}
-      {reports.length > 0 && (
+      {!isLoading && reports.length > 0 && (
         <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
           <span
             className="hidden sm:inline-flex items-center px-2.5 min-h-[36px] bg-card/90 backdrop-blur-xs text-muted-foreground text-[11px] font-mono font-semibold rounded-lg shadow-sm border border-border"

@@ -1,9 +1,12 @@
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
+import http from 'http'
+import https from 'https'
+import net from 'net'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import basicSsl from '@vitejs/plugin-basic-ssl'
+import basicSsl, { getCertificate } from '@vitejs/plugin-basic-ssl'
 import { defineConfig, type Plugin } from 'vite'
 
 function detectLanIp(): string {
@@ -201,6 +204,13 @@ function devReportsPlugin(): Plugin {
         }
 
         if (req.method === 'DELETE') {
+          if (url.searchParams.get('all') === 'true') {
+            const reports = readReports()
+            writeReports([])
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ success: true, removedCount: reports.length }))
+            return
+          }
           const elderlyId = url.searchParams.get('elderlyId')
           const qrToken = url.searchParams.get('qrToken')
           if (!elderlyId && !qrToken && !reportId) {
@@ -366,20 +376,111 @@ function devQrStatusPlugin(): Plugin {
   }
 }
 
+function devHttpsCompanionPlugin(detectedLanIp: string, httpsPort = 5174): Plugin {
+  return {
+    name: 'dev-https-companion',
+    configureServer(server) {
+      let companionServer: https.Server | null = null
+
+      server.httpServer?.once('listening', async () => {
+        const address = server.httpServer?.address()
+        const httpPort =
+          address && typeof address === 'object' && 'port' in address ? address.port : 5173
+        const domains = ['localhost', '127.0.0.1', ...(detectedLanIp ? [detectedLanIp] : [])]
+
+        try {
+          const cert = await getCertificate(
+            path.resolve(process.cwd(), 'node_modules/.vite/basic-ssl'),
+            'SafeTrack Local Dev',
+            domains,
+          )
+
+          companionServer = https.createServer({ cert, key: cert }, (req, res) => {
+            const proxyReq = http.request(
+              {
+                host: '127.0.0.1',
+                port: httpPort,
+                path: req.url,
+                method: req.method,
+                headers: {
+                  ...req.headers,
+                  'x-forwarded-proto': 'https',
+                },
+              },
+              (proxyRes) => {
+                res.writeHead(proxyRes.statusCode ?? 200, proxyRes.headers)
+                proxyRes.pipe(res)
+              },
+            )
+            proxyReq.on('error', () => {
+              if (!res.headersSent) {
+                res.statusCode = 502
+              }
+              res.end()
+            })
+            req.pipe(proxyReq)
+          })
+
+          companionServer.on('upgrade', (req, socket, head) => {
+            const upstream = net.connect(httpPort, '127.0.0.1', () => {
+              const rawHeaders = Object.entries(req.headers)
+                .flatMap(([k, v]) =>
+                  Array.isArray(v) ? v.map((item) => `${k}: ${item}`) : v ? [`${k}: ${v}`] : [],
+                )
+                .join('\r\n')
+              upstream.write(
+                `${req.method ?? 'GET'} ${req.url ?? '/'} HTTP/1.1\r\n${rawHeaders}\r\n\r\n`,
+              )
+              if (head.length > 0) {
+                upstream.write(head)
+              }
+              socket.pipe(upstream)
+              upstream.pipe(socket)
+            })
+            upstream.on('error', () => socket.destroy())
+            socket.on('error', () => upstream.destroy())
+          })
+
+          companionServer.on('error', (err) => {
+            console.warn(`HTTPS companion port ${httpsPort} notice:`, err.message)
+          })
+
+          companionServer.listen(httpsPort, '0.0.0.0', () => {
+            const hostLabel = detectedLanIp || 'localhost'
+            console.info(
+              `  ➜  Mobile GPS HTTPS: https://${hostLabel}:${httpsPort}/`,
+            )
+          })
+        } catch (err) {
+          console.warn('Could not start HTTPS companion server:', err)
+        }
+      })
+
+      server.httpServer?.once('close', () => {
+        companionServer?.close()
+        companionServer = null
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ command }) => {
   const isHttps = process.env.VITE_HTTPS === 'true' || process.argv.includes('--https')
   const detectedLanIp = command === 'serve' ? detectLanIp() : ''
+  const companionHttpsPort = command === 'serve' && !isHttps ? '5174' : ''
 
   return {
     define: {
       __SAFE_DEV_LAN_IP__: JSON.stringify(detectedLanIp),
+      __SAFE_DEV_HTTPS_PORT__: JSON.stringify(companionHttpsPort),
     },
     plugins: [
       react(),
       tailwindcss(),
       devReportsPlugin(),
       devQrStatusPlugin(),
+      ...(command === 'serve' && !isHttps ? [devHttpsCompanionPlugin(detectedLanIp, 5174)] : []),
       ...(isHttps ? [basicSsl()] : []),
     ],
     server: {

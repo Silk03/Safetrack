@@ -9,7 +9,7 @@ import {
   onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore'
-import { db } from '../firebase/firebase'
+import { auth, db } from '../firebase/firebase'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import { clearDeletedElderlyRef, removeReportsForElderly } from '../reports/reportService'
 import { syncDevQrStatus } from '../qr/qrService'
@@ -89,6 +89,10 @@ export const deleteElderlyProfileLocally = (id: string): void => {
  * Fetch all elderly profiles once
  */
 export const getElderlyList = async (): Promise<ElderlyProfile[]> => {
+  if (!auth.currentUser) {
+    return getLocalElderlyRecords()
+  }
+
   try {
     const q = query(collection(db, ELDERLY_COLLECTION), orderBy('createdAt', 'desc'))
     const snapshot = await getDocs(q)
@@ -116,6 +120,15 @@ export const subscribeToElderlyList = (
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('safetrack-elderly-updated', handleLocalUpdate)
+  }
+
+  if (!auth.currentUser) {
+    callback(getLocalElderlyRecords())
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('safetrack-elderly-updated', handleLocalUpdate)
+      }
+    }
   }
 
   try {
