@@ -10,6 +10,7 @@ import {
   Clock,
   ShieldAlert,
   Navigation,
+  RotateCcw,
 } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
@@ -25,6 +26,10 @@ import {
   updateReportStatusInFirestore,
 } from '../../services/reports/reportService'
 import { MOCK_LOCATION_REPORTS } from '../../utils/mockData'
+import {
+  getActiveMapReports,
+  getActivePendingReports,
+} from '../../utils/reportVisibility'
 import type { ElderlyProfile, LocationReport } from '../../types'
 
 export function DashboardPage() {
@@ -54,13 +59,8 @@ export function DashboardPage() {
   useEffect(() => {
     const unsubscribe = subscribeToLocationReports(
       (liveReports) => {
-        if (liveReports && liveReports.length > 0) {
-          setReports(liveReports)
-          setIsLiveReports(true)
-        } else {
-          setReports(MOCK_LOCATION_REPORTS)
-          setIsLiveReports(false)
-        }
+        setReports(liveReports)
+        setIsLiveReports(liveReports.length > 0)
       },
       (error) => {
         console.warn('Dashboard reports subscription error:', error)
@@ -72,9 +72,20 @@ export function DashboardPage() {
   }, [])
 
   const activeQrCount = elderlyList.filter((e) => e.qrStatus === 'active').length
-  const pendingReports = reports.filter((r) => r.status === 'pending')
+  const activePercentage =
+    elderlyList.length > 0 ? Math.round((activeQrCount / elderlyList.length) * 100) : 0
+  const pendingReports = getActivePendingReports(reports, elderlyList)
+  const activeMapReports = getActiveMapReports(reports, elderlyList)
 
-  const handleUpdateStatus = async (reportId: string, newStatus: 'contacted' | 'resolved') => {
+  const handleUpdateStatus = async (
+    reportId: string,
+    newStatus: 'pending' | 'contacted' | 'resolved',
+  ) => {
+    const targetReport =
+      reports.find((r) => r.id === reportId) ||
+      (selectedReport?.id === reportId ? selectedReport : undefined)
+    const now = new Date().toISOString()
+
     // Optimistic UI update
     setReports((prev) =>
       prev.map((r) =>
@@ -82,18 +93,28 @@ export function DashboardPage() {
           ? {
               ...r,
               status: newStatus,
-              resolvedAt: newStatus === 'resolved' ? new Date().toISOString() : r.resolvedAt,
+              updatedAt: now,
+              resolvedAt: newStatus === 'resolved' ? r.resolvedAt || now : undefined,
             }
           : r,
       ),
     )
 
     if (selectedReport && selectedReport.id === reportId) {
-      setSelectedReport((prev) => (prev ? { ...prev, status: newStatus } : null))
+      setSelectedReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: newStatus,
+              updatedAt: now,
+              resolvedAt: newStatus === 'resolved' ? prev.resolvedAt || now : undefined,
+            }
+          : null,
+      )
     }
 
     try {
-      await updateReportStatusInFirestore(reportId, newStatus)
+      await updateReportStatusInFirestore(reportId, newStatus, targetReport)
     } catch (err) {
       console.warn('Dashboard report status update fallback to local state:', err)
     }
@@ -175,7 +196,10 @@ export function DashboardPage() {
           <CardContent>
             <div className="text-2xl font-bold text-foreground">{elderlyList.length}</div>
             <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-              <span className="text-emerald-600 dark:text-emerald-400 font-medium font-mono">100%</span> profiles active
+              <span className="text-emerald-600 dark:text-emerald-400 font-medium font-mono">
+                {activePercentage}%
+              </span>{' '}
+              profiles active
             </p>
           </CardContent>
         </Card>
@@ -258,10 +282,11 @@ export function DashboardPage() {
             </CardHeader>
             <CardContent>
               <LocationMap
-                reports={reports}
+                reports={activeMapReports}
                 selectedReportId={selectedReport?.id}
                 onSelectReport={(r) => setSelectedReport(r)}
                 height="360px"
+                emptyMessage="No active unresolved location pins on the map."
               />
             </CardContent>
           </Card>
@@ -284,8 +309,16 @@ export function DashboardPage() {
               {reports.map((report) => (
                 <div
                   key={report.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedReport(report)}
-                  className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setSelectedReport(report)
+                    }
+                  }}
+                  className={`p-3.5 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     selectedReport?.id === report.id
                       ? 'border-primary bg-primary/5 shadow-xs'
                       : 'border-border bg-card hover:bg-muted/40'
@@ -353,7 +386,7 @@ export function DashboardPage() {
               <div className="p-2.5 rounded-lg border border-border bg-card">
                 <span className="text-muted-foreground block">GPS Accuracy</span>
                 <span className="font-semibold text-foreground">
-                  ~{selectedReport.accuracy || 10} meters
+                  ~{Math.round(selectedReport.accuracy || 10)} meters
                 </span>
               </div>
             </div>
@@ -397,6 +430,16 @@ export function DashboardPage() {
                     onClick={() => handleUpdateStatus(selectedReport.id, 'resolved')}
                   >
                     Mark as Resolved
+                  </Button>
+                )}
+                {selectedReport.status === 'resolved' && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleUpdateStatus(selectedReport.id, 'pending')}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reopen Incident
                   </Button>
                 )}
               </div>

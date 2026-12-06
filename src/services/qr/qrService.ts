@@ -1,10 +1,190 @@
 import { doc, getDoc } from 'firebase/firestore'
 import { db } from '../firebase/firebase'
-import type { PublicElderlyView } from '../../types'
+import type { ElderlyProfile, PublicElderlyView, QrStatus } from '../../types'
 
 const PUBLIC_COLLECTION = 'public_profiles'
 const DEV_HOST_IP_KEY = 'safetrack_dev_host_ip'
+const LOCAL_QR_STATUS_KEY = 'safetrack_qr_status_overrides'
 export const DEFAULT_LAN_IP = '192.168.1.12'
+
+export interface QrStatusOverride {
+  qrStatus: QrStatus
+  revoked?: boolean
+  deleted?: boolean
+  updatedAt: string
+}
+
+const readLocalQrStatusMap = (): Record<string, QrStatusOverride> => {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(LOCAL_QR_STATUS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, QrStatusOverride>
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return {}
+}
+
+/**
+ * Reads any locally recorded status override (deactivated/revoked/deleted/reactivated) for a token.
+ */
+export const getLocalQrStatus = (qrToken: string): QrStatusOverride | null => {
+  if (!qrToken) return null
+  const map = readLocalQrStatusMap()
+  return map[qrToken] ?? null
+}
+
+/**
+ * Persists a status override locally so same-browser QR scans immediately reflect deactivation or revocation.
+ */
+export const saveLocalQrStatus = (
+  qrToken: string,
+  qrStatus: QrStatus,
+  options?: { revoked?: boolean; deleted?: boolean; updatedAt?: string },
+): QrStatusOverride => {
+  const record: QrStatusOverride = {
+    qrStatus,
+    ...(options?.revoked ? { revoked: true } : {}),
+    ...(options?.deleted ? { deleted: true } : {}),
+    updatedAt: options?.updatedAt || new Date().toISOString(),
+  }
+
+  if (typeof window !== 'undefined' && qrToken) {
+    try {
+      const map = readLocalQrStatusMap()
+      map[qrToken] = record
+      localStorage.setItem(LOCAL_QR_STATUS_KEY, JSON.stringify(map))
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+
+  return record
+}
+
+/**
+ * Synchronizes QR bracelet status to local storage and the dev server API (for cross-device LAN scans).
+ */
+export const syncDevQrStatus = async (
+  qrToken: string,
+  qrStatus: QrStatus,
+  options?: { revoked?: boolean; deleted?: boolean },
+): Promise<void> => {
+  if (!qrToken) return
+  const record = saveLocalQrStatus(qrToken, qrStatus, options)
+
+  try {
+    await fetch('/api/qr-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        qrToken,
+        qrStatus: record.qrStatus,
+        ...(record.revoked ? { revoked: true } : {}),
+        ...(record.deleted ? { deleted: true } : {}),
+        updatedAt: record.updatedAt,
+      }),
+    })
+  } catch {
+    // Expected in production hosting where /api/qr-status is unavailable
+  }
+}
+
+/**
+ * Fetches cross-device QR status from the Vite dev server API when running in dev/demo mode.
+ */
+export const fetchDevQrStatus = async (qrToken: string): Promise<QrStatusOverride | null> => {
+  if (!qrToken || typeof fetch === 'undefined') return null
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1500)
+  try {
+    const res = await fetch(`/api/qr-status?token=${encodeURIComponent(qrToken)}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+    if (!res.ok) return null
+    const contentType = res.headers.get('content-type') || ''
+    if (!contentType.includes('application/json')) return null
+    const data = (await res.json()) as { success?: boolean; status?: QrStatusOverride | null }
+    if (data?.success && data.status && (data.status.qrStatus === 'active' || data.status.qrStatus === 'deactivated')) {
+      return data.status
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const projectElderlyToPublicView = (record: ElderlyProfile): PublicElderlyView => ({
+  fullName: record.fullName,
+  photoUrl: record.photoUrl,
+  emergencyContactName: record.emergencyContactName,
+  emergencyContactPhone: record.emergencyContactPhone,
+  assistanceInstructions: record.assistanceInstructions,
+  qrStatus: record.qrStatus,
+})
+
+export interface ResolvePublicViewInput {
+  liveDoc?: PublicElderlyView | null
+  devStatus?: QrStatusOverride | null
+  localOverride?: QrStatusOverride | null
+  localRecord?: ElderlyProfile
+  mockRecord?: ElderlyProfile
+  initialDecoded?: PublicElderlyView | null
+}
+
+/**
+ * Resolves the authoritative PublicElderlyView so stale ?d= QR snapshots cannot override
+ * deactivated, archived, revoked, or deleted statuses from live, local, or dev sync sources.
+ */
+export const resolveEffectivePublicView = ({
+  liveDoc,
+  devStatus,
+  localOverride,
+  localRecord,
+  mockRecord,
+  initialDecoded,
+}: ResolvePublicViewInput): PublicElderlyView | null => {
+  let effectiveOverride: QrStatusOverride | null = null
+  if (devStatus && localOverride) {
+    const devTime = Date.parse(devStatus.updatedAt) || 0
+    const localTime = Date.parse(localOverride.updatedAt) || 0
+    effectiveOverride = localTime > devTime ? localOverride : devStatus
+  } else {
+    effectiveOverride = devStatus || localOverride || null
+  }
+
+  if (effectiveOverride?.deleted) {
+    return null
+  }
+
+  const baseView: PublicElderlyView | null =
+    liveDoc ||
+    (localRecord ? projectElderlyToPublicView(localRecord) : null) ||
+    initialDecoded ||
+    (mockRecord ? projectElderlyToPublicView(mockRecord) : null)
+
+  if (!baseView) return null
+
+  const authoritativeStatus: QrStatus =
+    effectiveOverride?.qrStatus ??
+    liveDoc?.qrStatus ??
+    localRecord?.qrStatus ??
+    initialDecoded?.qrStatus ??
+    mockRecord?.qrStatus ??
+    'active'
+
+  return {
+    ...baseView,
+    qrStatus: authoritativeStatus,
+  }
+}
 
 export const getPublicElderlyByToken = async (
   qrToken: string,
@@ -28,7 +208,8 @@ export const generateSecureQrToken = (): string => {
 }
 
 /**
- * Retrieves the local Wi-Fi / LAN IP configured for phone QR scans
+ * Retrieves the local Wi-Fi / LAN IP configured for phone QR scans.
+ * Prefers explicit UI override -> VITE_DEV_HOST_IP -> live Vite auto-detected LAN IP -> fallback.
  */
 export const getDevHostIp = (): string => {
   if (typeof window !== 'undefined') {
@@ -37,15 +218,22 @@ export const getDevHostIp = (): string => {
   }
   const envIp = import.meta.env.VITE_DEV_HOST_IP
   if (envIp && envIp.trim()) return envIp.trim()
+  const detectedIp = typeof __SAFE_DEV_LAN_IP__ !== 'undefined' ? __SAFE_DEV_LAN_IP__ : ''
+  if (detectedIp && detectedIp.trim()) return detectedIp.trim()
   return DEFAULT_LAN_IP
 }
 
 /**
- * Updates the local Wi-Fi / LAN IP for phone QR scans
+ * Updates (or clears) the local Wi-Fi / LAN IP override for phone QR scans
  */
 export const setDevHostIp = (ip: string): void => {
   if (typeof window !== 'undefined') {
-    localStorage.setItem(DEV_HOST_IP_KEY, ip.trim())
+    const cleaned = ip.trim()
+    if (cleaned) {
+      localStorage.setItem(DEV_HOST_IP_KEY, cleaned)
+    } else {
+      localStorage.removeItem(DEV_HOST_IP_KEY)
+    }
     window.dispatchEvent(new Event('safetrack-host-ip-changed'))
   }
 }

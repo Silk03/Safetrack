@@ -11,6 +11,8 @@ import {
 } from 'firebase/firestore'
 import { db } from '../firebase/firebase'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
+import { clearDeletedElderlyRef, removeReportsForElderly } from '../reports/reportService'
+import { syncDevQrStatus } from '../qr/qrService'
 import type { ElderlyProfile, PublicElderlyView, QrStatus } from '../../types'
 
 const ELDERLY_COLLECTION = 'elderly'
@@ -24,12 +26,12 @@ export const getLocalElderlyRecords = (): ElderlyProfile[] => {
   if (typeof window === 'undefined') return MOCK_ELDERLY_PROFILES
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY)
-    if (!raw) {
+    if (raw === null) {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(MOCK_ELDERLY_PROFILES))
       return MOCK_ELDERLY_PROFILES
     }
     const parsed = JSON.parse(raw) as ElderlyProfile[]
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : MOCK_ELDERLY_PROFILES
+    return Array.isArray(parsed) ? parsed : MOCK_ELDERLY_PROFILES
   } catch {
     return MOCK_ELDERLY_PROFILES
   }
@@ -38,6 +40,7 @@ export const getLocalElderlyRecords = (): ElderlyProfile[] => {
 export const saveElderlyProfileLocally = (profile: ElderlyProfile): void => {
   if (typeof window === 'undefined') return
   try {
+    clearDeletedElderlyRef(profile.id, profile.qrToken)
     const current = getLocalElderlyRecords()
     const index = current.findIndex((p) => p.id === profile.id || p.qrToken === profile.qrToken)
     let updated: ElderlyProfile[]
@@ -61,7 +64,8 @@ export const updateElderlyProfileLocally = (
   if (typeof window === 'undefined') return
   try {
     const current = getLocalElderlyRecords()
-    const updated = current.map((p) => (p.id === id ? { ...p, ...updates } : p))
+    const now = new Date().toISOString()
+    const updated = current.map((p) => (p.id === id ? { ...p, ...updates, updatedAt: now } : p))
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated))
     window.dispatchEvent(new Event('safetrack-elderly-updated'))
   } catch (err) {
@@ -192,6 +196,7 @@ export const createElderlyProfile = async (
 
   // 1. Always update local storage first so registration works 100% reliably
   saveElderlyProfileLocally(fullProfile)
+  void syncDevQrStatus(fullProfile.qrToken, fullProfile.qrStatus)
 
   // 2. Attempt Firestore sync in background with a 2.5s safety timeout
   try {
@@ -236,6 +241,13 @@ export const updateElderlyProfile = async (
   currentQrToken?: string,
 ): Promise<void> => {
   updateElderlyProfileLocally(id, updates)
+  if (updates.qrToken && currentQrToken && updates.qrToken !== currentQrToken) {
+    void syncDevQrStatus(currentQrToken, 'deactivated', { revoked: true })
+    void syncDevQrStatus(updates.qrToken, updates.qrStatus ?? 'active')
+  } else if (updates.qrStatus !== undefined) {
+    const token = updates.qrToken || currentQrToken
+    if (token) void syncDevQrStatus(token, updates.qrStatus)
+  }
 
   try {
     const batch = writeBatch(db)
@@ -262,7 +274,7 @@ export const updateElderlyProfile = async (
       if (updates.qrStatus !== undefined) publicUpdates.qrStatus = updates.qrStatus
 
       if (Object.keys(publicUpdates).length > 0) {
-        batch.update(publicDocRef, publicUpdates)
+        batch.set(publicDocRef, publicUpdates, { merge: true })
       }
     }
 
@@ -284,6 +296,7 @@ export const updateQrStatusInFirestore = async (
   newStatus: QrStatus,
 ): Promise<void> => {
   updateElderlyProfileLocally(elderlyId, { qrStatus: newStatus })
+  void syncDevQrStatus(qrToken, newStatus)
 
   try {
     const batch = writeBatch(db)
@@ -293,9 +306,11 @@ export const updateQrStatusInFirestore = async (
       qrStatus: newStatus,
       updatedAt: now,
     })
-    batch.update(doc(db, PUBLIC_COLLECTION, qrToken), {
-      qrStatus: newStatus,
-    })
+    batch.set(
+      doc(db, PUBLIC_COLLECTION, qrToken),
+      { qrStatus: newStatus },
+      { merge: true },
+    )
 
     await Promise.race([
       batch.commit(),
@@ -336,6 +351,8 @@ export const replaceQrTokenInFirestore = async (
   profile: ElderlyProfile,
 ): Promise<void> => {
   updateElderlyProfileLocally(elderlyId, { qrToken: newToken, qrStatus: 'active' })
+  void syncDevQrStatus(oldToken, 'deactivated', { revoked: true })
+  void syncDevQrStatus(newToken, 'active')
 
   try {
     const batch = writeBatch(db)
@@ -349,13 +366,11 @@ export const replaceQrTokenInFirestore = async (
     })
 
     // 2. Revoke old public token
-    try {
-      batch.update(doc(db, PUBLIC_COLLECTION, oldToken), {
-        qrStatus: 'deactivated',
-      })
-    } catch {
-      // ignore
-    }
+    batch.set(
+      doc(db, PUBLIC_COLLECTION, oldToken),
+      { qrStatus: 'deactivated' },
+      { merge: true },
+    )
 
     // 3. Create new public projection
     const newPublicData: PublicElderlyView = {
@@ -382,6 +397,10 @@ export const replaceQrTokenInFirestore = async (
  */
 export const deleteElderlyProfile = async (id: string, qrToken: string): Promise<void> => {
   deleteElderlyProfileLocally(id)
+  if (qrToken) {
+    void syncDevQrStatus(qrToken, 'deactivated', { deleted: true })
+  }
+  await removeReportsForElderly(id, qrToken)
 
   try {
     const batch = writeBatch(db)

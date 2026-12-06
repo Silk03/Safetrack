@@ -23,7 +23,7 @@ import { Modal } from '../../components/ui/Modal'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { ElderlyCard } from '../../components/elderly/ElderlyCard'
 import { ElderlyQrModal } from '../../components/elderly/ElderlyQrModal'
-import { useAuth } from '../../context/AuthContext'
+import { useAuth } from '../../hooks/useAuth'
 import {
   subscribeToElderlyList,
   getLocalElderlyRecords,
@@ -35,6 +35,7 @@ import {
 } from '../../services/elderly/elderlyService'
 import { generateSecureQrToken, getEffectivePublicUrl } from '../../services/qr/qrService'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
+import { calculateAge } from '../../utils/date'
 import { elderlyFormSchema, type ElderlyFormData } from '../../schemas/elderlySchema'
 import type { ElderlyProfile } from '../../types'
 
@@ -94,13 +95,11 @@ export function ElderlyListPage() {
 
   // Subscribe to live Firestore collection
   useEffect(() => {
-    setIsLoading(true)
-    setFirestoreError(null)
-
     const unsubscribe = subscribeToElderlyList(
       (profiles) => {
         setElderlyList(profiles)
         setIsLoading(false)
+        setFirestoreError(null)
       },
       (error) => {
         setFirestoreError(error.message || 'Failed to sync elderly records.')
@@ -110,6 +109,13 @@ export function ElderlyListPage() {
 
     return () => unsubscribe()
   }, [])
+
+  // Auto-dismiss toast notification cleanly
+  useEffect(() => {
+    if (!notification) return
+    const timer = setTimeout(() => setNotification(null), 4500)
+    return () => clearTimeout(timer)
+  }, [notification])
 
   // Auto-populate edit form when editingProfile is set
   useEffect(() => {
@@ -138,16 +144,6 @@ export function ElderlyListPage() {
     return matchesSearch && matchesStatus
   })
 
-  // Calculate age helper
-  const calculateAge = (dob: string) => {
-    if (!dob) return 0
-    const birthDate = new Date(dob)
-    const diff = Date.now() - birthDate.getTime()
-    const ageDate = new Date(diff)
-    return Math.abs(ageDate.getUTCFullYear() - 1970)
-  }
-
-  // Handle registration submission to Firestore
   // Handle registration submission to Firestore with local fallback
   const onRegisterSubmit = async (data: ElderlyFormData) => {
     try {
@@ -178,10 +174,9 @@ export function ElderlyListPage() {
         type: 'success',
         message: `Registered ${data.fullName}. Emergency QR bracelet is now active.`,
       })
-      setTimeout(() => setNotification(null), 4500)
     } catch (err: unknown) {
-      console.warn('Registration notice:', err)
-      setIsRegisterOpen(false)
+      const errorMsg = err instanceof Error ? err.message : 'Failed to register senior profile.'
+      setNotification({ type: 'error', message: errorMsg })
     }
   }
 
@@ -210,7 +205,6 @@ export function ElderlyListPage() {
         type: 'success',
         message: `Updated profile and public assistance data for ${data.fullName}.`,
       })
-      setTimeout(() => setNotification(null), 4500)
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'Failed to update record.'
       setNotification({ type: 'error', message: errorMsg })
@@ -226,7 +220,6 @@ export function ElderlyListPage() {
       type: 'success',
       message: `Archived profile for ${profile.fullName}. Emergency QR bracelet is now deactivated.`,
     })
-    setTimeout(() => setNotification(null), 4500)
 
     try {
       await archiveElderlyProfile(profile.id, profile.qrToken)
@@ -244,7 +237,6 @@ export function ElderlyListPage() {
       type: 'success',
       message: `Restored ${profile.fullName}. Emergency QR bracelet is active again.`,
     })
-    setTimeout(() => setNotification(null), 4500)
 
     try {
       await restoreElderlyProfile(profile.id, profile.qrToken)
@@ -263,7 +255,6 @@ export function ElderlyListPage() {
       type: 'success',
       message: `Permanently removed record for ${target.fullName}.`,
     })
-    setTimeout(() => setNotification(null), 4500)
 
     try {
       await deleteElderlyProfile(target.id, target.qrToken)
@@ -296,7 +287,6 @@ export function ElderlyListPage() {
         type: 'success',
         message: 'Successfully loaded 4 sample senior profiles!',
       })
-      setTimeout(() => setNotification(null), 4500)
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'Failed to load sample seniors.'
       setNotification({ type: 'error', message: errorMsg })
@@ -330,7 +320,14 @@ export function ElderlyListPage() {
               Load Starter Seniors
             </Button>
           )}
-          <Button variant="primary" size="md" onClick={() => setIsRegisterOpen(true)}>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => {
+              resetRegisterForm()
+              setIsRegisterOpen(true)
+            }}
+          >
             <Plus className="w-4 h-4" />
             Register Senior
           </Button>

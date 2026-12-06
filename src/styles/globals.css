@@ -114,7 +114,115 @@ select option {
   border: none;
 }
 
-/* Leaflet Dark Mode Support */
+.safetrack-map-pin-wrapper {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s ease;
+}
+
+.safetrack-map-pin-wrapper--selected {
+  transform: scale(1.12);
+}
+
+.safetrack-map-pin-ping {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: hsl(var(--destructive) / 0.35);
+  pointer-events: none;
+  animation: leaflet-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.safetrack-map-pin-head {
+  width: 30px;
+  height: 30px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  border: 3px solid hsl(var(--card));
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.safetrack-map-pin-head--selected {
+  border-color: hsl(var(--primary));
+}
+
+.safetrack-map-pin-head--pending {
+  background-color: #dc2626;
+}
+
+.safetrack-map-pin-head--contacted {
+  background-color: #d97706;
+}
+
+.safetrack-map-pin-head--resolved {
+  background-color: #16a34a;
+}
+
+.safetrack-map-pin-dot {
+  width: 9px;
+  height: 9px;
+  background-color: #ffffff;
+  border-radius: 50%;
+  transform: rotate(45deg);
+}
+
+/* Leaflet Controls, Zoom & Dark Mode Support */
+.leaflet-container {
+  font-family: var(--font-sans);
+}
+
+.leaflet-bar {
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: var(--radius-md) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12) !important;
+  overflow: hidden;
+}
+
+.leaflet-bar a,
+.leaflet-touch .leaflet-bar a {
+  width: 44px !important;
+  height: 44px !important;
+  line-height: 44px !important;
+  font-size: 18px !important;
+  font-weight: 600 !important;
+  background-color: hsl(var(--card)) !important;
+  color: hsl(var(--foreground)) !important;
+  border-bottom: 1px solid hsl(var(--border)) !important;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.leaflet-bar a:last-child,
+.leaflet-touch .leaflet-bar a:last-child {
+  border-bottom: none !important;
+}
+
+.leaflet-bar a:hover,
+.leaflet-touch .leaflet-bar a:hover {
+  background-color: hsl(var(--muted)) !important;
+  color: hsl(var(--primary)) !important;
+}
+
+.leaflet-bar a:focus-visible {
+  outline: 2px solid hsl(var(--ring)) !important;
+  outline-offset: -2px;
+}
+
+.leaflet-bar a.leaflet-disabled {
+  background-color: hsl(var(--muted)) !important;
+  color: hsl(var(--muted-foreground)) !important;
+  opacity: 0.55;
+  cursor: not-allowed !important;
+}
+
 .dark .leaflet-container {
   background-color: hsl(var(--card));
 }
@@ -123,30 +231,150 @@ select option {
   filter: brightness(0.8) contrast(1.15) invert(0.9) hue-rotate(180deg) saturate(0.4);
 }
 
-.dark .leaflet-popup-content-wrapper,
-.dark .leaflet-popup-tip {
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
   background-color: hsl(var(--card)) !important;
   color: hsl(var(--foreground)) !important;
   border: 1px solid hsl(var(--border));
+}
+
+.dark .leaflet-popup-content-wrapper,
+.dark .leaflet-popup-tip {
   box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.6) !important;
 }
 
-.dark .leaflet-popup-content strong {
-  color: hsl(var(--foreground)) !important;
+/* SafeTrack Map Popup */
+.safetrack-map-popup {
+  padding: 4px 2px;
+  font-family: var(--font-sans);
+  min-width: 220px;
+  color: hsl(var(--foreground));
 }
 
-.dark .leaflet-popup-content p {
-  color: hsl(var(--muted-foreground)) !important;
+.safetrack-popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
-.dark .leaflet-bar a {
-  background-color: hsl(var(--card)) !important;
-  color: hsl(var(--foreground)) !important;
-  border-bottom: 1px solid hsl(var(--border)) !important;
+.safetrack-popup-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: hsl(var(--foreground));
 }
 
-.dark .leaflet-bar a:hover {
-  background-color: hsl(var(--muted)) !important;
+.safetrack-popup-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.safetrack-popup-badge--pending {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+.safetrack-popup-badge--contacted {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.safetrack-popup-badge--resolved {
+  background-color: #dcfce7;
+  color: #166534;
+}
+
+.dark .safetrack-popup-badge--pending {
+  background-color: rgba(127, 29, 29, 0.5);
+  color: #fca5a5;
+}
+
+.dark .safetrack-popup-badge--contacted {
+  background-color: rgba(120, 53, 15, 0.5);
+  color: #fcd34d;
+}
+
+.dark .safetrack-popup-badge--resolved {
+  background-color: rgba(20, 83, 45, 0.5);
+  color: #86efac;
+}
+
+.safetrack-popup-meta {
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+  margin-bottom: 6px;
+}
+
+.safetrack-popup-message {
+  font-size: 11px;
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.safetrack-popup-coords {
+  font-size: 10px;
+  color: hsl(var(--muted-foreground));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  margin-bottom: 8px;
+}
+
+.safetrack-popup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid hsl(var(--border));
+  padding-top: 6px;
+}
+
+.safetrack-popup-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.safetrack-popup-link:hover {
+  text-decoration: underline;
+}
+
+.safetrack-popup-link--primary {
+  color: hsl(var(--primary));
+}
+
+.safetrack-popup-link--secondary {
+  color: #0284c7;
+}
+
+.dark .safetrack-popup-link--secondary {
+  color: #38bdf8;
+}
+
+/* Pin picker accuracy circle & draggable marker styling */
+.safetrack-accuracy-circle {
+  stroke: hsl(var(--primary));
+  fill: hsl(var(--primary));
+  fill-opacity: 0.14;
+  stroke-opacity: 0.45;
+  stroke-width: 1.5;
+}
+
+.safetrack-picker-pin-head {
+  background-color: hsl(var(--destructive));
+  border: 3px solid hsl(var(--card));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
 /* Print optimization for ID cards and emergency wristband tags */

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import {
   Phone,
@@ -19,13 +19,19 @@ import {
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/Card'
+import { PinPickerMap } from '../../components/map/PinPickerMap'
+import { useGeolocation } from '../../hooks/useGeolocation'
 import {
   getPublicElderlyByToken,
   decodePublicElderlyPayload,
+  getLocalQrStatus,
+  fetchDevQrStatus,
+  resolveEffectivePublicView,
 } from '../../services/qr/qrService'
 import { getLocalElderlyRecords } from '../../services/elderly/elderlyService'
 import { submitFoundLocationReport } from '../../services/reports/reportService'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
+import { copyTextToClipboard } from '../../utils/clipboard'
 import type { PublicElderlyView } from '../../types'
 
 export function FinderLandingPage() {
@@ -33,28 +39,43 @@ export function FinderLandingPage() {
   const [searchParams] = useSearchParams()
 
   const encodedParam = searchParams.get('d')
-  const initialDecoded = encodedParam ? decodePublicElderlyPayload(encodedParam) : null
+  const initialDecoded = useMemo(
+    () => (encodedParam ? decodePublicElderlyPayload(encodedParam) : null),
+    [encodedParam],
+  )
 
-  const [publicData, setPublicData] = useState<PublicElderlyView | null>(initialDecoded)
+  const [publicData, setPublicData] = useState<PublicElderlyView | null>(() => {
+    if (!initialDecoded) return null
+    if (!token) return initialDecoded
+    return resolveEffectivePublicView({
+      localOverride: getLocalQrStatus(token),
+      localRecord: getLocalElderlyRecords().find((e) => e.qrToken === token),
+      mockRecord: MOCK_ELDERLY_PROFILES.find((e) => e.qrToken === token),
+      initialDecoded,
+    })
+  })
   const [isLoadingProfile, setIsLoadingProfile] = useState<boolean>(!initialDecoded)
 
-  // Geolocation state
-  const [isLocating, setIsLocating] = useState(false)
+  // Geolocation state via accurate multi-stage hook
+  const {
+    coords: gpsCoords,
+    isLocating,
+    isRefining,
+    error: geoError,
+    notice: geoNotice,
+    captureLocation: handleGetLocation,
+    setManualLocation,
+    seedManualPinFromRegion,
+  } = useGeolocation()
+
   const [isSubmittingReport, setIsSubmittingReport] = useState(false)
-  const [gpsCoords, setGpsCoords] = useState<{
-    lat: number
-    lng: number
-    accuracy?: number
-  } | null>(null)
-  const [geoError, setGeoError] = useState<string | null>(null)
   const [finderMessage, setFinderMessage] = useState('')
   const [reportSubmitted, setReportSubmitted] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [copiedCoords, setCopiedCoords] = useState(false)
-  const [geoNotice, setGeoNotice] = useState<string | null>(null)
   const hasAutoRequestedLocation = useRef(false)
 
-  // Fetch live public profile from Firestore with strict timeout & local fallback
+  // Fetch live public profile from Firestore & dev status sync with strict timeout & local fallback
   useEffect(() => {
     let isMounted = true
 
@@ -64,50 +85,51 @@ export function FinderLandingPage() {
         return
       }
 
-      // If we don't have decoded data yet, show loading spinner
       if (!initialDecoded) {
         setIsLoadingProfile(true)
       }
 
-      try {
-        const liveDoc = await Promise.race([
-          getPublicElderlyByToken(token),
-          new Promise<null>((_, reject) =>
-            setTimeout(() => reject(new Error('Profile fetch timeout')), 2000),
-          ),
-        ])
-        if (liveDoc && isMounted) {
-          setPublicData(liveDoc)
-          setIsLoadingProfile(false)
-          return
+      const localOverride = getLocalQrStatus(token)
+      const localRecord = getLocalElderlyRecords().find((e) => e.qrToken === token)
+      const mockRecord = MOCK_ELDERLY_PROFILES.find((e) => e.qrToken === token)
+
+      const devStatusPromise = fetchDevQrStatus(token).then((devStatus) => {
+        if (devStatus && isMounted && initialDecoded) {
+          setPublicData(
+            resolveEffectivePublicView({
+              devStatus,
+              localOverride,
+              localRecord,
+              mockRecord,
+              initialDecoded,
+            }),
+          )
         }
-      } catch {
-        // Fallback to URL payload, local registry, or mock profiles
-      }
+        return devStatus
+      })
 
-      // If we already have decoded payload from URL query parameter, use it
-      if (initialDecoded && isMounted) {
-        setPublicData(initialDecoded)
-        setIsLoadingProfile(false)
-        return
-      }
+      const liveDocPromise = Promise.race([
+        getPublicElderlyByToken(token),
+        new Promise<null>((_, reject) =>
+          setTimeout(() => reject(new Error('Profile fetch timeout')), 2000),
+        ),
+      ]).catch(() => null)
 
-      // Fallback to locally registered or sample profile if token matches
-      const localRecords = getLocalElderlyRecords()
-      const fallback =
-        localRecords.find((e) => e.qrToken === token) ||
-        MOCK_ELDERLY_PROFILES.find((e) => e.qrToken === token)
-      if (fallback && isMounted) {
-        setPublicData({
-          fullName: fallback.fullName,
-          photoUrl: fallback.photoUrl,
-          emergencyContactName: fallback.emergencyContactName,
-          emergencyContactPhone: fallback.emergencyContactPhone,
-          assistanceInstructions: fallback.assistanceInstructions,
-          qrStatus: fallback.qrStatus,
-        })
-      }
-      if (isMounted) setIsLoadingProfile(false)
+      const [devStatus, liveDoc] = await Promise.all([devStatusPromise, liveDocPromise])
+
+      if (!isMounted) return
+
+      const resolved = resolveEffectivePublicView({
+        liveDoc,
+        devStatus,
+        localOverride,
+        localRecord,
+        mockRecord,
+        initialDecoded,
+      })
+
+      setPublicData(resolved)
+      setIsLoadingProfile(false)
     }
 
     fetchProfile()
@@ -116,94 +138,20 @@ export function FinderLandingPage() {
     }
   }, [token, initialDecoded])
 
-  // Request browser geolocation with seamless network IP location fallback
-  const handleGetLocation = () => {
-    setGeoError(null)
-    setGeoNotice(null)
-    setIsLocating(true)
-
-    const fallbackToNetworkLocation = async () => {
-      try {
-        const res = await fetch('https://ipwho.is/', { cache: 'no-store' })
-        const data = await res.json()
-        if (
-          data &&
-          data.success &&
-          typeof data.latitude === 'number' &&
-          typeof data.longitude === 'number'
-        ) {
-          setGpsCoords({
-            lat: data.latitude,
-            lng: data.longitude,
-            accuracy: 1000,
-          })
-          setIsLocating(false)
-          setGeoNotice(
-            `Location pin acquired via mobile network (${data.city || data.region || 'Nearby'}). You can send this location pin to the caregiver now.`,
-          )
-          return true
-        }
-      } catch {
-        // Fallback failed
-      }
-      return false
-    }
-
-    // If on insecure HTTP or unsupported origin, fall back immediately to network location
-    if (!navigator.geolocation || (typeof window !== 'undefined' && !window.isSecureContext)) {
-      fallbackToNetworkLocation().then((success) => {
-        if (!success) {
-          setIsLocating(false)
-          setGeoError(
-            'Unable to detect GPS on this network. Please call the caregiver directly using the button above.',
-          )
-        }
-      })
-      return
-    }
-
-    // Attempt hardware GPS in secure contexts (HTTPS / localhost)
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setGpsCoords({
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracy: position.coords.accuracy,
-        })
-        setIsLocating(false)
-        setGeoNotice(null)
-      },
-      async (error) => {
-        // If hardware GPS was blocked or timed out, attempt network location fallback
-        const success = await fallbackToNetworkLocation()
-        if (success) return
-
-        setIsLocating(false)
-        if (error.code === error.PERMISSION_DENIED) {
-          setGeoError(
-            'Location permission was denied. If you wish to transmit your location, please enable location permissions in your browser address bar and tap "Retry GPS", or call the caregiver directly.',
-          )
-        } else if (error.code === error.TIMEOUT) {
-          setGeoError('GPS signal timed out. Please tap retry or describe your location over the phone.')
-        } else {
-          setGeoError('Unable to detect current GPS coordinates. Please call the caregiver directly.')
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      },
-    )
-  }
+  const isActiveProfile = publicData?.qrStatus === 'active'
 
   // Automatically ask for location permission when senior assistance profile is active
   useEffect(() => {
-    if (publicData && publicData.qrStatus === 'active' && !hasAutoRequestedLocation.current) {
-      hasAutoRequestedLocation.current = true
-      handleGetLocation()
+    if (!isActiveProfile || hasAutoRequestedLocation.current) return
+
+    hasAutoRequestedLocation.current = true
+    handleGetLocation()
+
+    return () => {
+      // Reset on StrictMode unmount/remount or profile deactivation so auto-GPS can run cleanly
+      hasAutoRequestedLocation.current = false
     }
-  }, [publicData])
+  }, [isActiveProfile, handleGetLocation])
 
   // Handle report submission to Firestore
   const handleSubmitReport = async (e: React.FormEvent) => {
@@ -232,14 +180,15 @@ export function FinderLandingPage() {
     }
   }
 
-  // Copy coordinates helper for telephone description
-  const handleCopyCoords = () => {
+  // Copy coordinates helper for telephone description (works on HTTP & HTTPS)
+  const handleCopyCoords = async () => {
     if (!gpsCoords) return
     const text = `${gpsCoords.lat.toFixed(6)}, ${gpsCoords.lng.toFixed(6)}`
-    navigator.clipboard.writeText(text).then(() => {
+    const ok = await copyTextToClipboard(text)
+    if (ok) {
       setCopiedCoords(true)
       setTimeout(() => setCopiedCoords(false), 2500)
-    })
+    }
   }
 
   // Loading Screen
@@ -479,13 +428,22 @@ export function FinderLandingPage() {
                       size="sm"
                       variant="outline"
                       onClick={handleGetLocation}
-                      className="text-xs h-8"
+                      className="text-xs min-h-[44px]"
                     >
-                      <RefreshCw className="w-3 h-3 mr-1" /> Retry GPS
+                      <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Retry GPS
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      onClick={seedManualPinFromRegion}
+                      className="text-xs min-h-[44px]"
+                    >
+                      <MapPin className="w-3.5 h-3.5 mr-1.5" /> Pin Location Manually on Map
                     </Button>
                     <a
                       href={`tel:${publicData.emergencyContactPhone}`}
-                      className="inline-flex items-center text-xs font-bold text-primary hover:underline ml-auto"
+                      className="inline-flex items-center min-h-[44px] text-xs font-bold text-primary hover:underline ml-auto"
                     >
                       <Phone className="w-3.5 h-3.5 mr-1" /> Call Caregiver Directly
                     </a>
@@ -500,8 +458,8 @@ export function FinderLandingPage() {
               )}
 
               {geoNotice && (
-                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
-                  <Compass className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>{geoNotice}</span>
                 </div>
               )}
@@ -519,6 +477,16 @@ export function FinderLandingPage() {
                     <Compass className="w-4 h-4 mr-2" />
                     Capture My Current GPS Location
                   </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="w-full min-h-[44px] text-xs font-semibold text-muted-foreground hover:text-foreground"
+                    onClick={seedManualPinFromRegion}
+                  >
+                    <MapPin className="w-3.5 h-3.5 mr-1.5" />
+                    Or Pin Your Exact Spot Manually on Map
+                  </Button>
                   <p className="text-[10px] text-center text-muted-foreground">
                     Your smartphone browser will ask for location permission.
                   </p>
@@ -526,15 +494,44 @@ export function FinderLandingPage() {
               ) : (
                 <form onSubmit={handleSubmitReport} className="space-y-3">
                   {/* Captured Coordinates Summary */}
-                  <div className="p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs space-y-2">
-                    <div className="flex items-center justify-between text-emerald-900 dark:text-emerald-200 font-bold">
-                      <span className="flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5 text-emerald-600" /> GPS Location Acquired
+                  <div
+                    className={`p-3 rounded-xl border text-xs space-y-2 ${
+                      gpsCoords.source === 'ip-approx' || gpsCoords.source === 'wifi'
+                        ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800'
+                        : 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center justify-between font-bold ${
+                        gpsCoords.source === 'ip-approx' || gpsCoords.source === 'wifi'
+                          ? 'text-amber-900 dark:text-amber-200'
+                          : 'text-emerald-900 dark:text-emerald-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        {isRefining ? (
+                          <RefreshCw className="w-3.5 h-3.5 text-primary animate-spin shrink-0" />
+                        ) : gpsCoords.source === 'ip-approx' || gpsCoords.source === 'wifi' ? (
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        )}
+                        <span>
+                          {gpsCoords.source === 'manual'
+                            ? 'Exact Spot Pinned on Map'
+                            : gpsCoords.source === 'ip-approx'
+                              ? 'Approximate Area — Drag Pin to Exact Spot'
+                              : gpsCoords.source === 'wifi'
+                                ? 'Coarse Network Location (Refining...)'
+                                : isRefining
+                                  ? 'GPS Location Acquired (Refining...)'
+                                  : 'GPS Location Acquired'}
+                        </span>
                       </span>
                       <button
                         type="button"
                         onClick={handleGetLocation}
-                        className="text-[11px] text-emerald-700 dark:text-emerald-300 hover:underline flex items-center gap-1 min-h-[44px] px-2"
+                        className="text-[11px] text-primary hover:underline flex items-center gap-1 min-h-[44px] px-2 cursor-pointer"
                         title="Re-read GPS coordinates"
                         aria-label="Capture My Current GPS Location"
                       >
@@ -542,16 +539,18 @@ export function FinderLandingPage() {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-emerald-800 dark:text-emerald-300 font-mono bg-white/70 dark:bg-emerald-950/60 p-2 rounded-lg border border-emerald-200/60 dark:border-emerald-800">
+                    <div className="flex items-center justify-between text-[11px] text-foreground font-mono bg-card/90 p-2 rounded-lg border border-border">
                       <span>
                         {gpsCoords.lat.toFixed(5)}, {gpsCoords.lng.toFixed(5)}
-                        {gpsCoords.accuracy ? ` (±${Math.round(gpsCoords.accuracy)}m)` : ''}
+                        {gpsCoords.accuracy !== undefined && gpsCoords.accuracy > 0
+                          ? ` (±${Math.round(gpsCoords.accuracy)}m)`
+                          : ''}
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={handleCopyCoords}
-                          className="hover:text-foreground text-[10px] inline-flex items-center gap-1"
+                          className="hover:text-foreground text-[10px] inline-flex items-center gap-1 min-h-[32px] px-1 cursor-pointer"
                           title="Copy coordinates"
                         >
                           {copiedCoords ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
@@ -567,6 +566,14 @@ export function FinderLandingPage() {
                         </a>
                       </div>
                     </div>
+
+                    {/* Interactive Map Verification & Pin Adjustment */}
+                    <PinPickerMap
+                      latitude={gpsCoords.lat}
+                      longitude={gpsCoords.lng}
+                      accuracy={gpsCoords.accuracy}
+                      onPinChange={setManualLocation}
+                    />
                   </div>
 
                   {/* Optional message input */}

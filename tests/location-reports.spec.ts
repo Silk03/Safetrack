@@ -67,6 +67,55 @@ test.describe('Location Reports & Live Map', () => {
     await expect(pins.first()).toBeVisible()
   })
 
+  test('should preserve user zoom-in and zoom-out across live polling intervals', async ({
+    page,
+  }) => {
+    await page.goto('/reports')
+
+    const mapRegion = page.getByRole('region', {
+      name: /Interactive incidents and found locations map/i,
+    })
+    await expect(mapRegion).toBeVisible()
+
+    const zoomInBtn = mapRegion.locator('.leaflet-control-zoom-in')
+    const zoomOutBtn = mapRegion.locator('.leaflet-control-zoom-out')
+    const zoomBadge = mapRegion.locator('[aria-label^="Current zoom level"]')
+
+    await expect(zoomInBtn).toBeVisible()
+    await expect(zoomOutBtn).toBeVisible()
+    await expect(zoomBadge).toBeVisible()
+
+    // Verify 44px accessible touch target sizing on zoom buttons
+    const zoomInBox = await zoomInBtn.boundingBox()
+    expect(zoomInBox).not.toBeNull()
+    expect(zoomInBox!.width).toBeGreaterThanOrEqual(44)
+    expect(zoomInBox!.height).toBeGreaterThanOrEqual(44)
+
+    const initialZoomText = await zoomBadge.innerText()
+    const initialZoom = Number(initialZoomText.replace(/\D/g, ''))
+
+    // Zoom in twice
+    await zoomInBtn.click()
+    await page.waitForTimeout(300)
+    await zoomInBtn.click()
+    await expect(zoomBadge).toHaveText(`Zoom ${initialZoom + 2}x`)
+
+    // Wait past the 1.5s polling cycle to confirm zoom does NOT snap back
+    await page.waitForTimeout(2100)
+    await expect(zoomBadge).toHaveText(`Zoom ${initialZoom + 2}x`)
+
+    // Zoom out three times
+    await zoomOutBtn.click()
+    await page.waitForTimeout(300)
+    await zoomOutBtn.click()
+    await page.waitForTimeout(300)
+    await zoomOutBtn.click()
+    await expect(zoomBadge).toHaveText(`Zoom ${initialZoom - 1}x`)
+
+    await page.waitForTimeout(2100)
+    await expect(zoomBadge).toHaveText(`Zoom ${initialZoom - 1}x`)
+  })
+
   test('should open report modal with GPS details and external navigation links', async ({
     page,
   }) => {
@@ -106,6 +155,49 @@ test.describe('Location Reports & Live Map', () => {
       // Verify confirmation alert appears
       await expect(page.getByRole('status')).toBeVisible()
       await expect(page.getByText(/marked as CONTACTED/i)).toBeVisible()
+    }
+  })
+
+  test('should allow immediately clicking Resolve after Mark Contacted without a 2.5s timeout lockout', async ({
+    page,
+    request,
+  }) => {
+    const uniqueName = `Sequential Status ${Date.now().toString(36)}`
+    const reportId = `rep-seq-${Date.now()}`
+
+    const createRes = await request.post('/api/reports', {
+      data: {
+        id: reportId,
+        elderlyId: `eld-seq-${Date.now()}`,
+        elderlyName: uniqueName,
+        qrToken: `tok-seq-${Date.now()}`,
+        latitude: 14.8412,
+        longitude: 120.8195,
+        accuracy: 10,
+        finderMessage: 'Testing immediate sequential status updates.',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      },
+    })
+    expect(createRes.ok()).toBeTruthy()
+
+    try {
+      await page.goto('/reports')
+      await page.getByPlaceholder(/Search report by name, message, ID/i).fill(uniqueName)
+
+      const markContactedBtn = page.getByRole('button', { name: /Mark Contacted/i }).first()
+      const resolveBtn = page.getByRole('button', { name: /^Resolve$/i }).first()
+      await expect(markContactedBtn).toBeVisible()
+
+      await markContactedBtn.click()
+      await expect(page.getByText(/marked as CONTACTED/i)).toBeVisible()
+
+      // Resolve must stay/become enabled immediately (< 500ms), never locked for 2.5s
+      await expect(resolveBtn).toBeEnabled({ timeout: 500 })
+      await resolveBtn.click({ timeout: 500 })
+      await expect(page.getByText(/marked as RESOLVED/i)).toBeVisible()
+    } finally {
+      await request.delete(`/api/reports/${reportId}`)
     }
   })
 
@@ -160,5 +252,111 @@ test.describe('Location Reports & Live Map', () => {
 
     // Verify status badge shows Pending Alert
     await expect(page.getByText(/Pending Alert/i).first()).toBeVisible()
+  })
+
+  test('should navigate to /reports via TopNav notification bell and show dynamic active percentage on Dashboard', async ({
+    page,
+  }) => {
+    await page.goto('/dashboard')
+
+    // Mock data has 3 active out of 4 seniors (75%)
+    await expect(page.getByText('75%')).toBeVisible()
+
+    // TopNav notification bell links to /reports
+    await page.getByRole('link', { name: /Notifications:|View location reports/i }).click()
+    await expect(page).toHaveURL(/.*reports/)
+  })
+
+  test('should remove map pin when a report is resolved and keep it cleared across polling', async ({
+    page,
+    request,
+  }) => {
+    const uniqueName = `Resolve Test Senior ${Date.now().toString(36)}`
+    const reportId = `rep-resolve-${Date.now()}`
+
+    const createRes = await request.post('/api/reports', {
+      data: {
+        id: reportId,
+        elderlyId: `eld-resolve-${Date.now()}`,
+        elderlyName: uniqueName,
+        qrToken: `tok-resolve-${Date.now()}`,
+        latitude: 14.8412,
+        longitude: 120.8195,
+        accuracy: 10,
+        finderMessage: 'Testing resolve pin removal.',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      },
+    })
+    expect(createRes.ok()).toBeTruthy()
+
+    try {
+      await page.goto('/reports')
+      const mapRegion = page.getByRole('region', {
+        name: /Interactive incidents and found locations map/i,
+      })
+
+      // Pin is initially visible on the map
+      const targetPin = mapRegion.locator(`.custom-map-pin[title^="${uniqueName}"]`)
+      await expect(targetPin).toBeVisible({ timeout: 5000 })
+
+      // Resolve this specific report from its history row
+      await page.getByPlaceholder(/Search report by name, message, ID/i).fill(uniqueName)
+      await page.getByRole('button', { name: /^Resolve$/i }).first().click()
+
+      // Pin should be removed immediately and remain removed past the 1.5s polling interval
+      await expect(targetPin).toHaveCount(0)
+      await page.waitForTimeout(2000)
+      await expect(targetPin).toHaveCount(0)
+
+      // Dashboard map must also exclude the resolved pin
+      await page.goto('/dashboard')
+      const dashboardMap = page.getByRole('region', {
+        name: /Interactive incidents and found locations map/i,
+      })
+      await expect(dashboardMap.locator(`.custom-map-pin[title^="${uniqueName}"]`)).toHaveCount(0)
+    } finally {
+      await request.delete(`/api/reports/${reportId}`)
+    }
+  })
+
+  test('should remove map pins for a deactivated patient on both Dashboard and Reports maps', async ({
+    page,
+    request,
+  }) => {
+    try {
+      // Initially Lourdes Santos has an active pending pin on Dashboard & Reports
+      await page.goto('/dashboard')
+      const dashboardMap = page.getByRole('region', {
+        name: /Interactive incidents and found locations map/i,
+      })
+      await expect(
+        dashboardMap.locator('.custom-map-pin[title^="Lourdes Santos"]'),
+      ).toBeVisible()
+
+      // Deactivate/Archive Lourdes Santos in Elderly Registry
+      await page.goto('/elderly')
+      await page.getByPlaceholder(/Search by name/i).fill('Lourdes Santos')
+      await page.getByRole('button', { name: /^Archive$/i }).first().click()
+      await expect(page.getByText(/Archived profile for Lourdes Santos/i)).toBeVisible()
+
+      // Dashboard map must no longer display Lourdes Santos's pin
+      await page.goto('/dashboard')
+      await expect(
+        page
+          .getByRole('region', { name: /Interactive incidents and found locations map/i })
+          .locator('.custom-map-pin[title^="Lourdes Santos"]'),
+      ).toHaveCount(0)
+
+      // Reports map must also hide Lourdes Santos's pin
+      await page.goto('/reports')
+      await expect(
+        page
+          .getByRole('region', { name: /Interactive incidents and found locations map/i })
+          .locator('.custom-map-pin[title^="Lourdes Santos"]'),
+      ).toHaveCount(0)
+    } finally {
+      await request.delete('/api/qr-status?token=st-tok-a9f83e1c-4b2a-4f51-b8ef-88a213e89c10')
+    }
   })
 })

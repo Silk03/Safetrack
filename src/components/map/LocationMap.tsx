@@ -1,272 +1,351 @@
-import { useEffect, useRef, useCallback } from 'react'
+import { useEffect, useRef, useCallback, useState } from 'react'
 import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
-import { Focus, Navigation } from 'lucide-react'
-import type { LocationReport } from '../../types'
+import { Focus, Navigation, MapPinOff } from 'lucide-react'
+import {
+  OSM_TILE_OPTIONS,
+  OSM_TILE_URL,
+  SHARED_LEAFLET_MAP_OPTIONS,
+  observeMapResize,
+} from './leafletConfig'
+import type { LocationReport, ReportStatus } from '../../types'
 
 interface LocationMapProps {
   reports: LocationReport[]
   selectedReportId?: string
+  focusKey?: number
   onSelectReport?: (report: LocationReport) => void
   center?: [number, number]
   zoom?: number
   height?: string
+  emptyMessage?: string
+}
+
+interface MarkerEntry {
+  marker: L.Marker
+  signature: string
+  report: LocationReport
+}
+
+const REPORT_STATUS_META: Record<
+  ReportStatus,
+  {
+    label: string
+    pinModifier: string
+    badgeModifier: string
+    zIndexOffset: number
+  }
+> = {
+  pending: {
+    label: 'PENDING ALERT',
+    pinModifier: 'safetrack-map-pin-head--pending',
+    badgeModifier: 'safetrack-popup-badge--pending',
+    zIndexOffset: 250,
+  },
+  contacted: {
+    label: 'CONTACTED',
+    pinModifier: 'safetrack-map-pin-head--contacted',
+    badgeModifier: 'safetrack-popup-badge--contacted',
+    zIndexOffset: 0,
+  },
+  resolved: {
+    label: 'RESOLVED',
+    pinModifier: 'safetrack-map-pin-head--resolved',
+    badgeModifier: 'safetrack-popup-badge--resolved',
+    zIndexOffset: 0,
+  },
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+function buildMarkerIcon(report: LocationReport, isSelected: boolean): L.DivIcon {
+  const statusMeta = REPORT_STATUS_META[report.status]
+  const wrapperClass = isSelected
+    ? 'safetrack-map-pin-wrapper safetrack-map-pin-wrapper--selected'
+    : 'safetrack-map-pin-wrapper'
+  const selectedHeadClass = isSelected ? 'safetrack-map-pin-head--selected' : ''
+  const pingMarkup = report.status === 'pending' ? '<div class="safetrack-map-pin-ping"></div>' : ''
+
+  return L.divIcon({
+    className: 'custom-map-pin',
+    html: `
+      <div class="${wrapperClass}">
+        ${pingMarkup}
+        <div class="safetrack-map-pin-head ${statusMeta.pinModifier} ${selectedHeadClass}">
+          <div class="safetrack-map-pin-dot"></div>
+        </div>
+      </div>
+    `,
+    iconSize: [32, 32],
+    iconAnchor: [16, 32],
+    popupAnchor: [0, -32],
+  })
+}
+
+function buildPopupHtml(report: LocationReport): string {
+  const statusMeta = REPORT_STATUS_META[report.status]
+  const formattedTime = escapeHtml(
+    new Date(report.createdAt).toLocaleString(undefined, {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }),
+  )
+  const safeName = escapeHtml(report.elderlyName)
+  const safeMessage = report.finderMessage
+    ? `&ldquo;${escapeHtml(report.finderMessage)}&rdquo;`
+    : 'No written message from finder.'
+  const accuracyText = report.accuracy ? ` (&plusmn;${Math.round(report.accuracy)}m)` : ''
+
+  return `
+    <div class="safetrack-map-popup">
+      <div class="safetrack-popup-header">
+        <strong class="safetrack-popup-title">${safeName}</strong>
+        <span class="safetrack-popup-badge ${statusMeta.badgeModifier}">${statusMeta.label}</span>
+      </div>
+
+      <div class="safetrack-popup-meta">
+        Reported: <b>${formattedTime}</b>
+      </div>
+
+      <div class="safetrack-popup-message">${safeMessage}</div>
+
+      <div class="safetrack-popup-coords">
+        GPS: ${report.latitude.toFixed(5)}, ${report.longitude.toFixed(5)}${accuracyText}
+      </div>
+
+      <div class="safetrack-popup-actions">
+        <a
+          href="https://www.google.com/maps?q=${report.latitude},${report.longitude}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="safetrack-popup-link safetrack-popup-link--primary"
+        >
+          <span>Navigate with Google Maps</span>
+        </a>
+        <a
+          href="https://waze.com/ul?ll=${report.latitude},${report.longitude}&navigate=yes"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="safetrack-popup-link safetrack-popup-link--secondary"
+        >
+          <span>Open in Waze</span>
+        </a>
+      </div>
+    </div>
+  `
 }
 
 export function LocationMap({
   reports,
   selectedReportId,
+  focusKey = 0,
   onSelectReport,
   center = [14.8358, 120.8142], // Default Bulacan region
   zoom = 13,
   height = '400px',
+  emptyMessage = 'No location pins match the current filter.',
 }: LocationMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<L.Map | null>(null)
-  const markersRef = useRef<{ [key: string]: L.Marker }>({})
+  const markersRef = useRef<Record<string, MarkerEntry>>({})
+  const reportsRef = useRef<LocationReport[]>(reports)
+  const onSelectReportRef = useRef(onSelectReport)
+  const hasAutoFittedRef = useRef(false)
+  const prevSelectionKeyRef = useRef<string | undefined>(undefined)
+  const [currentZoom, setCurrentZoom] = useState<number>(zoom)
 
-  // Initialize Map
   useEffect(() => {
-    if (!mapContainerRef.current || mapInstanceRef.current) return
+    reportsRef.current = reports
+  }, [reports])
 
-    const map = L.map(mapContainerRef.current, {
+  useEffect(() => {
+    onSelectReportRef.current = onSelectReport
+  }, [onSelectReport])
+
+  // Initialize Map once
+  useEffect(() => {
+    const container = mapContainerRef.current
+    if (!container || mapInstanceRef.current) return
+
+    const map = L.map(container, {
+      ...SHARED_LEAFLET_MAP_OPTIONS,
       center,
       zoom,
-      zoomControl: true,
-      attributionControl: true,
     })
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
+    L.tileLayer(OSM_TILE_URL, {
+      ...OSM_TILE_OPTIONS,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map)
 
-    mapInstanceRef.current = map
-
-    // Handle container resize cleanly
-    const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize()
+    map.on('zoomend', () => {
+      setCurrentZoom(map.getZoom())
     })
-    resizeObserver.observe(mapContainerRef.current)
+
+    mapInstanceRef.current = map
+    const stopObservingResize = observeMapResize(container, map)
 
     return () => {
-      resizeObserver.disconnect()
+      stopObservingResize()
       map.remove()
       mapInstanceRef.current = null
+      markersRef.current = {}
+      hasAutoFittedRef.current = false
+      prevSelectionKeyRef.current = undefined
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Fit bounds helper
+  // Fit bounds helper (explicit user action or initial non-empty mount)
   const fitAllBounds = useCallback(() => {
     const map = mapInstanceRef.current
-    if (!map || reports.length === 0) return
+    const currentReports = reportsRef.current
+    if (!map || currentReports.length === 0) return
 
     const bounds = L.latLngBounds([])
-    reports.forEach((r) => bounds.extend([r.latitude, r.longitude]))
-    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 16 })
-  }, [reports])
+    currentReports.forEach((r) => bounds.extend([r.latitude, r.longitude]))
+    map.stop()
+    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 16, animate: true })
+  }, [])
 
-  // Sync Markers
+  // Incrementally sync markers without tearing down popups or resetting user zoom
   useEffect(() => {
     const map = mapInstanceRef.current
     if (!map) return
 
-    // Clear old markers
-    Object.values(markersRef.current).forEach((m) => m.remove())
-    markersRef.current = {}
+    const nextIds = new Set(reports.map((r) => r.id))
 
-    if (reports.length === 0) return
+    for (const id of Object.keys(markersRef.current)) {
+      if (!nextIds.has(id)) {
+        markersRef.current[id].marker.remove()
+        delete markersRef.current[id]
+      }
+    }
 
     const bounds = L.latLngBounds([])
 
     reports.forEach((report) => {
       const isSelected = report.id === selectedReportId
-      const isPending = report.status === 'pending'
-      const isContacted = report.status === 'contacted'
+      const statusMeta = REPORT_STATUS_META[report.status]
+      const signature = [
+        report.latitude,
+        report.longitude,
+        report.status,
+        report.elderlyName,
+        report.finderMessage ?? '',
+        report.accuracy ?? '',
+        isSelected ? '1' : '0',
+      ].join('|')
 
-      // Pin colors conforming to semantic status
-      const pinBg = isPending ? '#dc2626' : isContacted ? '#d97706' : '#16a34a'
-      const pinBorder = isSelected ? '#1d4ed8' : '#ffffff'
-      const statusLabel = isPending ? 'PENDING ALERT' : isContacted ? 'CONTACTED' : 'RESOLVED'
-      const statusBadgeBg = isPending ? '#fee2e2' : isContacted ? '#fef3c7' : '#dcfce7'
-      const statusBadgeText = isPending ? '#991b1b' : isContacted ? '#92400e' : '#166534'
+      const zIndexOffset = isSelected ? 500 : statusMeta.zIndexOffset
+      const existing = markersRef.current[report.id]
 
-      const customIcon = L.divIcon({
-        className: 'custom-map-pin',
-        html: `
-          <div style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
-            ${
-              isPending
-                ? `<div style="
-                    position: absolute;
-                    width: 44px;
-                    height: 44px;
-                    border-radius: 50%;
-                    background: rgba(220, 38, 38, 0.35);
-                    animation: leaflet-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
-                  "></div>`
-                : ''
-            }
-            <div style="
-              background-color: ${pinBg};
-              width: 30px;
-              height: 30px;
-              border-radius: 50% 50% 50% 0;
-              transform: rotate(-45deg);
-              border: 3px solid ${pinBorder};
-              box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              cursor: pointer;
-              transition: transform 0.15s ease;
-            ">
-              <div style="
-                width: 9px;
-                height: 9px;
-                background-color: #ffffff;
-                border-radius: 50%;
-                transform: rotate(45deg);
-              "></div>
-            </div>
-          </div>
-        `,
-        iconSize: [32, 32],
-        iconAnchor: [16, 32],
-        popupAnchor: [0, -32],
-      })
-
-      const marker = L.marker([report.latitude, report.longitude], {
-        icon: customIcon,
-        title: `${report.elderlyName} (${statusLabel})`,
-      }).addTo(map)
-
-      const formattedTime = new Date(report.createdAt).toLocaleString(undefined, {
-        dateStyle: 'short',
-        timeStyle: 'short',
-      })
-
-      const popupHtml = `
-        <div style="padding: 6px 2px; font-family: Inter, system-ui, sans-serif; min-width: 220px; color: #0f172a;">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
-            <strong style="font-size: 14px; font-weight: 700; color: #0f172a;">${report.elderlyName}</strong>
-            <span style="
-              font-size: 10px;
-              font-weight: 700;
-              padding: 2px 6px;
-              border-radius: 4px;
-              background-color: ${statusBadgeBg};
-              color: ${statusBadgeText};
-              text-transform: uppercase;
-            ">${statusLabel}</span>
-          </div>
-
-          <div style="font-size: 11px; color: #64748b; margin-bottom: 6px;">
-            Reported: <b>${formattedTime}</b>
-          </div>
-
-          <div style="
-            font-size: 11px;
-            color: #334155;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
-            padding: 6px 8px;
-            margin-bottom: 8px;
-            font-style: italic;
-            line-height: 1.4;
-          ">
-            ${report.finderMessage ? `"${report.finderMessage}"` : 'No written message from finder.'}
-          </div>
-
-          <div style="font-size: 10px; color: #64748b; font-family: monospace; margin-bottom: 8px;">
-            GPS: ${report.latitude.toFixed(5)}, ${report.longitude.toFixed(5)}
-            ${report.accuracy ? ` (±${Math.round(report.accuracy)}m)` : ''}
-          </div>
-
-          <div style="display: flex; flex-direction: column; gap: 4px; border-top: 1px solid #e2e8f0; padding-top: 6px;">
-            <a
-              href="https://www.google.com/maps?q=${report.latitude},${report.longitude}"
-              target="_blank"
-              rel="noopener noreferrer"
-              style="
-                display: inline-flex;
-                align-items: center;
-                gap: 4px;
-                color: #2563eb;
-                font-size: 11px;
-                font-weight: 600;
-                text-decoration: none;
-              "
-            >
-              <span>🧭 Navigate with Google Maps</span>
-            </a>
-            <a
-              href="https://waze.com/ul?ll=${report.latitude},${report.longitude}&navigate=yes"
-              target="_blank"
-              rel="noopener noreferrer"
-              style="
-                display: inline-flex;
-                align-items: center;
-                gap: 4px;
-                color: #0284c7;
-                font-size: 11px;
-                font-weight: 600;
-                text-decoration: none;
-              "
-            >
-              <span>🚗 Open in Waze</span>
-            </a>
-          </div>
-        </div>
-      `
-
-      marker.bindPopup(popupHtml, { maxWidth: 280 })
-
-      marker.on('click', () => {
-        if (onSelectReport) {
-          onSelectReport(report)
+      if (existing) {
+        existing.report = report
+        if (existing.signature !== signature) {
+          existing.marker.setLatLng([report.latitude, report.longitude])
+          existing.marker.setIcon(buildMarkerIcon(report, isSelected))
+          existing.marker.setPopupContent(buildPopupHtml(report))
+          existing.marker.setZIndexOffset(zIndexOffset)
+          existing.signature = signature
         }
-      })
+      } else {
+        const marker = L.marker([report.latitude, report.longitude], {
+          icon: buildMarkerIcon(report, isSelected),
+          title: `${report.elderlyName} (${statusMeta.label})`,
+          zIndexOffset,
+        }).addTo(map)
 
-      markersRef.current[report.id] = marker
+        marker.bindPopup(buildPopupHtml(report), { maxWidth: 280 })
+
+        marker.on('click', () => {
+          const latest = markersRef.current[report.id]?.report ?? report
+          onSelectReportRef.current?.(latest)
+        })
+
+        markersRef.current[report.id] = {
+          marker,
+          signature,
+          report,
+        }
+      }
+
       bounds.extend([report.latitude, report.longitude])
     })
 
-    if (reports.length > 0 && !selectedReportId) {
-      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 })
+    // Auto-fit bounds ONLY once on initial non-empty load so user zoom/pan is never hijacked
+    if (reports.length > 0 && !hasAutoFittedRef.current && !selectedReportId) {
+      hasAutoFittedRef.current = true
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15, animate: false })
     }
-  }, [reports, selectedReportId, onSelectReport])
+  }, [reports, selectedReportId])
 
-  // Center on selected report
+  // Center on newly selected report without resetting on background report polls
   useEffect(() => {
-    if (!selectedReportId || !mapInstanceRef.current) return
-    const report = reports.find((r) => r.id === selectedReportId)
-    if (report) {
-      mapInstanceRef.current.flyTo([report.latitude, report.longitude], 16, { duration: 1.2 })
-      markersRef.current[report.id]?.openPopup()
+    const map = mapInstanceRef.current
+    if (!map) return
+
+    if (!selectedReportId) {
+      prevSelectionKeyRef.current = undefined
+      return
     }
-  }, [selectedReportId, reports])
+
+    const selectionKey = `${selectedReportId}:${focusKey}`
+    if (prevSelectionKeyRef.current === selectionKey) return
+
+    const report = reportsRef.current.find((r) => r.id === selectedReportId)
+    if (!report) return
+
+    prevSelectionKeyRef.current = selectionKey
+    hasAutoFittedRef.current = true
+
+    const targetZoom = Math.max(map.getZoom(), 16)
+    map.stop()
+    map.flyTo([report.latitude, report.longitude], targetZoom, { duration: 0.75 })
+    markersRef.current[report.id]?.marker.openPopup()
+  }, [selectedReportId, focusKey, reports])
 
   return (
     <div
       role="region"
       aria-label="Interactive incidents and found locations map"
-      className="relative w-full rounded-xl overflow-hidden border border-border shadow-xs"
+      className="relative isolate z-0 w-full rounded-xl overflow-hidden border border-border shadow-xs"
     >
       <div ref={mapContainerRef} style={{ height, width: '100%' }} />
 
+      {/* Empty filter overlay */}
+      {reports.length === 0 && (
+        <div className="pointer-events-none absolute inset-0 z-[500] flex items-center justify-center p-4">
+          <div className="bg-card/95 backdrop-blur-xs border border-border rounded-xl px-4 py-2.5 shadow-md flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <MapPinOff className="w-4 h-4 text-primary shrink-0" />
+            <span>{emptyMessage}</span>
+          </div>
+        </div>
+      )}
+
       {/* Floating Fit All Action Button */}
       {reports.length > 0 && (
-        <div className="absolute top-3 right-3 z-[1000]">
+        <div className="absolute top-3 right-3 z-[1000] flex items-center gap-2">
+          <span
+            className="hidden sm:inline-flex items-center px-2.5 min-h-[36px] bg-card/90 backdrop-blur-xs text-muted-foreground text-[11px] font-mono font-semibold rounded-lg shadow-sm border border-border"
+            aria-label={`Current zoom level ${currentZoom}`}
+          >
+            Zoom {currentZoom}x
+          </span>
           <button
             type="button"
             onClick={fitAllBounds}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-card/95 hover:bg-card text-foreground text-xs font-semibold rounded-lg shadow-md border border-border backdrop-blur-xs transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 min-h-[44px] bg-card/95 hover:bg-muted text-foreground text-xs font-semibold rounded-lg shadow-md border border-border backdrop-blur-xs transition-colors cursor-pointer"
             title="Fit all markers in view"
             aria-label="Fit all report locations in view"
           >
-            <Focus className="w-3.5 h-3.5 text-primary" />
+            <Focus className="w-4 h-4 text-primary" />
             <span>Fit All ({reports.length})</span>
           </button>
         </div>

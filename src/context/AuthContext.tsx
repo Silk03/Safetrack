@@ -1,23 +1,16 @@
-import React, { createContext, useContext, useState, useEffect } from 'react'
+import React, { useState, useEffect } from 'react'
 import type { CaregiverUser } from '../types'
+import { AuthContext } from '../hooks/useAuth'
 import {
   loginWithFirebase,
   registerCaregiverWithFirebase,
   logoutWithFirebase,
+  resetPasswordWithFirebase,
   subscribeToAuthChanges,
   signInAnonymouslyWithFirebase,
 } from '../services/firebase/authService'
 
-interface AuthContextType {
-  user: CaregiverUser | null
-  loading: boolean
-  login: (email: string, pass: string) => Promise<boolean>
-  registerAccount: (email: string, pass: string, name: string) => Promise<boolean>
-  logout: () => Promise<void>
-  loginDemo: () => void
-}
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined)
+const DEMO_SESSION_KEY = 'safetrack_demo_session'
 
 const DEMO_CAREGIVER: CaregiverUser = {
   uid: 'demo-caregiver-01',
@@ -26,16 +19,23 @@ const DEMO_CAREGIVER: CaregiverUser = {
   role: 'caregiver',
 }
 
+function hasDemoSession(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return localStorage.getItem(DEMO_SESSION_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<CaregiverUser | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [user, setUser] = useState<CaregiverUser | null>(() =>
+    hasDemoSession() ? DEMO_CAREGIVER : null,
+  )
+  const [loading, setLoading] = useState(() => !hasDemoSession())
 
   useEffect(() => {
-    // Check if demo user is active in localStorage
-    const demoSession = localStorage.getItem('safetrack_demo_session')
-    if (demoSession === 'true') {
-      setUser(DEMO_CAREGIVER)
-      setLoading(false)
+    if (hasDemoSession()) {
       return
     }
 
@@ -60,33 +60,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (email: string, pass: string): Promise<boolean> => {
     setLoading(true)
     try {
-      localStorage.removeItem('safetrack_demo_session')
+      localStorage.removeItem(DEMO_SESSION_KEY)
       const loggedUser = await loginWithFirebase(email, pass)
       setUser(loggedUser)
-      setLoading(false)
       return true
-    } catch (error) {
+    } finally {
       setLoading(false)
-      throw error
     }
   }
 
   const registerAccount = async (email: string, pass: string, name: string): Promise<boolean> => {
     setLoading(true)
     try {
-      localStorage.removeItem('safetrack_demo_session')
+      localStorage.removeItem(DEMO_SESSION_KEY)
       const newUser = await registerCaregiverWithFirebase(email, pass, name)
       setUser(newUser)
-      setLoading(false)
       return true
-    } catch (error) {
+    } finally {
       setLoading(false)
-      throw error
     }
   }
 
+  const resetPassword = async (email: string): Promise<void> => {
+    await resetPasswordWithFirebase(email)
+  }
+
   const logout = async (): Promise<void> => {
-    localStorage.removeItem('safetrack_demo_session')
+    localStorage.removeItem(DEMO_SESSION_KEY)
     try {
       await logoutWithFirebase()
     } catch {
@@ -96,23 +96,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const loginDemo = () => {
-    localStorage.setItem('safetrack_demo_session', 'true')
+    localStorage.setItem(DEMO_SESSION_KEY, 'true')
     setUser(DEMO_CAREGIVER)
-    // Attempt anonymous auth in the background so Firestore rules pass seamlessly
-    signInAnonymouslyWithFirebase().catch(() => {})
+    setLoading(false)
+    // Only attempt anonymous Firebase Auth when explicitly enabled in Firebase Console
+    if (import.meta.env.VITE_ENABLE_DEMO_ANON_AUTH === 'true') {
+      signInAnonymouslyWithFirebase().catch(() => {})
+    }
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, registerAccount, logout, loginDemo }}>
+    <AuthContext.Provider
+      value={{ user, loading, login, registerAccount, resetPassword, logout, loginDemo }}
+    >
       {children}
     </AuthContext.Provider>
   )
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext)
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider')
-  }
-  return context
 }

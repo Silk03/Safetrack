@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   QrCode,
   Search,
@@ -24,31 +24,37 @@ import {
 import {
   generateSecureQrToken,
   getDevHostIp,
+  setDevHostIp,
 } from '../../services/qr/qrService'
 import type { ElderlyProfile } from '../../types'
 
 type StatusFilter = 'all' | 'active' | 'deactivated'
 
 export function QrManagementPage() {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const initialSearch = searchParams.get('search') || ''
+  const urlSearch = searchParams.get('search') ?? ''
+  const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch)
   const [profiles, setProfiles] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
   const [isLoading, setIsLoading] = useState(false)
-  const [searchQuery, setSearchQuery] = useState(initialSearch)
+  const [searchQuery, setSearchQuery] = useState(urlSearch)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
   // Modals state
   const [selectedForPrint, setSelectedForPrint] = useState<ElderlyProfile | null>(null)
   const [selectedForRevoke, setSelectedForRevoke] = useState<ElderlyProfile | null>(null)
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [hostIp, setHostIp] = useState<string>(getDevHostIp)
+  const [isEditingIp, setIsEditingIp] = useState(false)
+  const [ipDraft, setIpDraft] = useState<string>(getDevHostIp)
 
-  // Update search query if URL param changes
-  useEffect(() => {
-    const param = searchParams.get('search')
-    if (param !== null) {
-      setSearchQuery(param)
+  // Sync search query when URL ?search= changes without cascading effect
+  if (urlSearch !== prevUrlSearch) {
+    setPrevUrlSearch(urlSearch)
+    if (urlSearch) {
+      setSearchQuery(urlSearch)
     }
-  }, [searchParams])
+  }
 
   // Subscribe to live senior profiles
   useEffect(() => {
@@ -70,10 +76,39 @@ export function QrManagementPage() {
     return () => unsubscribe()
   }, [])
 
+  // Auto-dismiss notification toast cleanly
+  useEffect(() => {
+    if (!feedbackMsg) return
+    const timer = setTimeout(() => setFeedbackMsg(null), 4500)
+    return () => clearTimeout(timer)
+  }, [feedbackMsg])
+
   // Helper notification dispatcher
   const notify = (text: string, type: 'success' | 'error' = 'success') => {
     setFeedbackMsg({ type, text })
-    setTimeout(() => setFeedbackMsg(null), 4500)
+  }
+
+  const handleSaveHostIp = () => {
+    const cleaned = ipDraft.trim()
+    if (!cleaned) {
+      notify('Please enter a valid LAN IPv4 address or hostname, or click Auto.', 'error')
+      return
+    }
+    setDevHostIp(cleaned)
+    const updated = getDevHostIp()
+    setHostIp(updated)
+    setIpDraft(updated)
+    setIsEditingIp(false)
+    notify(`QR scan host IP updated to ${updated}.`)
+  }
+
+  const handleResetHostIp = () => {
+    setDevHostIp('')
+    const updated = getDevHostIp()
+    setHostIp(updated)
+    setIpDraft(updated)
+    setIsEditingIp(false)
+    notify(`QR scan host IP reset to auto-detected (${updated}).`)
   }
 
   // Toggle QR Status (Active / Deactivated)
@@ -145,17 +180,65 @@ export function QrManagementPage() {
       </div>
 
       {/* Local Wi-Fi Mobile Scanning Notice */}
-      <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-primary">
-        <div className="flex items-center gap-2">
-          <Smartphone className="w-4 h-4 shrink-0" />
+      <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-primary">
+        <div className="flex items-start sm:items-center gap-2">
+          <Smartphone className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
           <span>
             <strong>Phone Camera Scanning Enabled:</strong> QR codes encode your local Wi-Fi IP (
-            <span className="font-mono font-bold">{getDevHostIp()}:5173</span>) with offline emergency data fallback so smartphones on your Wi-Fi can scan and open the finder page immediately.
+            <span className="font-mono font-bold">
+              {hostIp}:{typeof window !== 'undefined' && window.location.port ? window.location.port : '5173'}
+            </span>
+            ) with offline emergency data fallback so smartphones on your Wi-Fi can scan and open the finder page immediately.
+            {typeof window !== 'undefined' && window.location.protocol === 'http:' && (
+              <span className="block mt-0.5 text-[11px] opacity-90">
+                For exact phone GPS over Wi-Fi, run <code className="font-mono font-semibold">npm run dev:https</code> so the QR link uses HTTPS.
+              </span>
+            )}
           </span>
         </div>
-        <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
-          <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-          <span>LAN Wi-Fi</span>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {isEditingIp ? (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={ipDraft}
+                onChange={(e) => setIpDraft(e.target.value)}
+                placeholder="192.168.x.x"
+                aria-label="Local Wi-Fi IP address"
+                className="w-32 px-2.5 py-1.5 rounded-lg border border-border bg-card text-foreground font-mono text-xs min-h-[44px]"
+              />
+              <button
+                type="button"
+                onClick={handleSaveHostIp}
+                className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold text-[11px] min-h-[44px] cursor-pointer"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={handleResetHostIp}
+                className="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground font-semibold text-[11px] min-h-[44px] cursor-pointer"
+              >
+                Auto
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setIpDraft(hostIp)
+                setIsEditingIp(true)
+              }}
+              className="px-3 py-1.5 rounded-lg border border-primary/30 bg-card/80 text-primary hover:bg-card font-semibold text-[11px] min-h-[44px] cursor-pointer"
+            >
+              Change IP
+            </button>
+          )}
+          <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+            <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+            <span>LAN Wi-Fi</span>
+          </div>
         </div>
       </div>
 
@@ -245,7 +328,7 @@ export function QrManagementPage() {
           title="No QR Bracelets Generated Yet"
           description="Register your first senior in the Elderly Registry to automatically generate an emergency QR code."
           actionLabel="Go to Elderly Registry"
-          onAction={() => (window.location.href = '/elderly')}
+          onAction={() => navigate('/elderly')}
         />
       ) : filteredProfiles.length === 0 ? (
         <EmptyState

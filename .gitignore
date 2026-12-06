@@ -19,6 +19,7 @@ dist-ssr
 playwright-report/
 test-results/
 .safetrack-reports.json
+.safetrack-qr-status.json
 
 # Editor directories and files
 .vscode/*

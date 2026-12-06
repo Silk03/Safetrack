@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import {
@@ -14,7 +14,8 @@ import { Modal } from '../ui/Modal'
 import { Button } from '../ui/Button'
 import { Badge } from '../ui/Badge'
 import { downloadSvg, downloadPng } from '../../utils/qrExport'
-import { getEffectivePublicUrl } from '../../services/qr/qrService'
+import { copyTextToClipboard } from '../../utils/clipboard'
+import { getEffectivePublicUrl, getDevHostIp } from '../../services/qr/qrService'
 import type { ElderlyProfile } from '../../types'
 
 interface ElderlyQrModalProps {
@@ -33,11 +34,20 @@ export function ElderlyQrModal({
   const [copied, setCopied] = useState(false)
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [hostIp, setHostIp] = useState<string>(getDevHostIp)
+
+  useEffect(() => {
+    const onIpChanged = () => setHostIp(getDevHostIp())
+    window.addEventListener('safetrack-host-ip-changed', onIpChanged)
+    return () => window.removeEventListener('safetrack-host-ip-changed', onIpChanged)
+  }, [])
 
   if (!profile) return null
 
   const publicUrl = getEffectivePublicUrl(profile.qrToken, profile)
   const svgId = `elderly-qr-${profile.id}`
+  const hostPort =
+    typeof window !== 'undefined' && window.location.port ? window.location.port : '5173'
 
   const showFeedback = (msg: string) => {
     setFeedback(msg)
@@ -45,12 +55,12 @@ export function ElderlyQrModal({
   }
 
   const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(publicUrl)
+    const ok = await copyTextToClipboard(publicUrl)
+    if (ok) {
       setCopied(true)
       showFeedback('Public link copied to clipboard!')
       setTimeout(() => setCopied(false), 2000)
-    } catch {
+    } else {
       showFeedback('Could not copy link automatically.')
     }
   }
@@ -168,7 +178,13 @@ export function ElderlyQrModal({
             </Link>
           </div>
           <p className="text-[11px] text-muted-foreground flex items-center gap-1 pt-0.5">
-            <span>Smartphone camera scan: Ensure phone is connected to local Wi-Fi (PC IP: <strong>192.168.1.12:5173</strong>).</span>
+            <span>
+              Smartphone camera scan: Ensure phone is connected to local Wi-Fi (PC IP:{' '}
+              <strong>
+                {hostIp}:{hostPort}
+              </strong>
+              ).
+            </span>
           </p>
         </div>
 

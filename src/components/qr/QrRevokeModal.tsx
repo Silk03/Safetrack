@@ -41,8 +41,8 @@ export function QrRevokeModal({
     >
       <div className="space-y-4">
         {/* Warning Callout */}
-        <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-xs text-destructive-foreground dark:text-red-300 space-y-2">
-          <div className="flex items-center gap-2 font-bold text-sm text-destructive dark:text-red-400">
+        <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 text-xs text-red-900 dark:text-red-200 space-y-2">
+          <div className="flex items-center gap-2 font-bold text-sm text-red-700 dark:text-red-400">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>Important Physical Safety Notice</span>
           </div>
@@ -50,7 +50,7 @@ export function QrRevokeModal({
             Replacing this token will <strong>immediately deactivate the senior&apos;s current physical bracelet</strong>.
             Any person who scans the old QR code will see an expired code notice and will be prompted to contact you directly.
           </p>
-          <div className="flex items-center gap-1.5 font-medium text-[11px] text-destructive/90 dark:text-red-400">
+          <div className="flex items-center gap-1.5 font-medium text-[11px] text-red-800 dark:text-red-300">
             <ShieldAlert className="w-3.5 h-3.5" />
             <span>Only proceed if the physical bracelet was lost, damaged, or compromised.</span>
           </div>

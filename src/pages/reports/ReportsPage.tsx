@@ -21,13 +21,24 @@ import {
   subscribeToLocationReports,
   updateReportStatusInFirestore,
 } from '../../services/reports/reportService'
+import {
+  subscribeToElderlyList,
+  getLocalElderlyRecords,
+} from '../../services/elderly/elderlyService'
 import { playAlertChime } from '../../utils/audioAlert'
 import { MOCK_LOCATION_REPORTS } from '../../utils/mockData'
-import type { LocationReport, ReportStatus } from '../../types'
+import {
+  getActiveMapReports,
+  isReportForDeactivatedPatient,
+  isReportVisibleOnMap,
+} from '../../utils/reportVisibility'
+import type { ElderlyProfile, LocationReport, ReportStatus } from '../../types'
 
 export function ReportsPage() {
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
   const [reports, setReports] = useState<LocationReport[]>(MOCK_LOCATION_REPORTS)
   const [selectedMapReportId, setSelectedMapReportId] = useState<string | null>(null)
+  const [mapFocusKey, setMapFocusKey] = useState(0)
   const [modalReport, setModalReport] = useState<LocationReport | null>(null)
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -35,41 +46,53 @@ export function ReportsPage() {
     type: 'success' | 'alert' | 'error'
     message: string
   } | null>(null)
-  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false)
+  const [updatingReportIds, setUpdatingReportIds] = useState<Set<string>>(() => new Set())
 
   const isInitialMount = useRef(true)
   const previousReportIds = useRef<Set<string>>(new Set())
+  const elderlyListRef = useRef<ElderlyProfile[]>(elderlyList)
   const mapSectionRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    elderlyListRef.current = elderlyList
+  }, [elderlyList])
+
+  // Subscribe to elderly profiles so deactivated/archived seniors are hidden from the map immediately
+  useEffect(() => {
+    const unsubscribe = subscribeToElderlyList(
+      (profiles) => {
+        setElderlyList(profiles && profiles.length > 0 ? profiles : getLocalElderlyRecords())
+      },
+      () => {
+        setElderlyList(getLocalElderlyRecords())
+      },
+    )
+    return () => unsubscribe()
+  }, [])
 
   // Subscribe to real-time Firestore reports
   useEffect(() => {
     const unsubscribe = subscribeToLocationReports(
       (liveReports) => {
-        if (liveReports && liveReports.length > 0) {
-          // Check for newly incoming reports after initial mount
-          if (!isInitialMount.current) {
-            const hasNewReport = liveReports.some(
-              (r) => !previousReportIds.current.has(r.id) && r.status === 'pending',
-            )
-            if (hasNewReport) {
-              playAlertChime()
-              const latestPending = liveReports.find(
-                (r) => !previousReportIds.current.has(r.id) && r.status === 'pending',
-              )
-              setStatusNotification({
-                type: 'alert',
-                message: `New Found Location Report received for ${latestPending?.elderlyName || 'Senior'}!`,
-              })
-            }
+        // Check for newly incoming active reports after initial mount
+        if (!isInitialMount.current) {
+          const latestPending = liveReports.find(
+            (r) =>
+              !previousReportIds.current.has(r.id) &&
+              r.status === 'pending' &&
+              !isReportForDeactivatedPatient(r, elderlyListRef.current),
+          )
+          if (latestPending) {
+            playAlertChime()
+            setStatusNotification({
+              type: 'alert',
+              message: `New Found Location Report received for ${latestPending.elderlyName || 'Senior'}!`,
+            })
           }
-
-          setReports(liveReports)
-          previousReportIds.current = new Set(liveReports.map((r) => r.id))
-        } else {
-          // Fallback to sample data for preview if collection is empty
-          setReports(MOCK_LOCATION_REPORTS)
-          previousReportIds.current = new Set(MOCK_LOCATION_REPORTS.map((r) => r.id))
         }
+
+        setReports(liveReports)
+        previousReportIds.current = new Set(liveReports.map((r) => r.id))
         isInitialMount.current = false
       },
       (error) => {
@@ -100,9 +123,19 @@ export function ReportsPage() {
     return matchesFilter && matchesSearch
   })
 
+  const activeMapReports = getActiveMapReports(filteredReports, elderlyList)
+  const effectiveSelectedMapReportId =
+    selectedMapReportId && activeMapReports.some((r) => r.id === selectedMapReportId)
+      ? selectedMapReportId
+      : null
+
   // Handle status transition (pending -> contacted -> resolved)
   const handleUpdateStatus = async (reportId: string, nextStatus: ReportStatus) => {
-    setIsUpdatingStatus(true)
+    setUpdatingReportIds((prev) => new Set(prev).add(reportId))
+    const targetReport =
+      reports.find((r) => r.id === reportId) ||
+      (modalReport?.id === reportId ? modalReport : undefined)
+    const now = new Date().toISOString()
 
     // Immediate optimistic UI update
     setReports((prev) =>
@@ -111,7 +144,8 @@ export function ReportsPage() {
           ? {
               ...r,
               status: nextStatus,
-              resolvedAt: nextStatus === 'resolved' ? new Date().toISOString() : r.resolvedAt,
+              updatedAt: now,
+              resolvedAt: nextStatus === 'resolved' ? r.resolvedAt || now : undefined,
             }
           : r,
       ),
@@ -123,7 +157,8 @@ export function ReportsPage() {
           ? {
               ...prev,
               status: nextStatus,
-              resolvedAt: nextStatus === 'resolved' ? new Date().toISOString() : prev.resolvedAt,
+              updatedAt: now,
+              resolvedAt: nextStatus === 'resolved' ? prev.resolvedAt || now : undefined,
             }
           : null,
       )
@@ -135,20 +170,22 @@ export function ReportsPage() {
     })
 
     try {
-      await Promise.race([
-        updateReportStatusInFirestore(reportId, nextStatus),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Network timeout')), 2500)),
-      ])
+      await updateReportStatusInFirestore(reportId, nextStatus, targetReport)
     } catch (err) {
       console.warn('Firestore status update synced in local state:', err)
     } finally {
-      setIsUpdatingStatus(false)
+      setUpdatingReportIds((prev) => {
+        const next = new Set(prev)
+        next.delete(reportId)
+        return next
+      })
     }
   }
 
   // Scroll to and select report on map
   const handleFocusReportOnMap = (report: LocationReport) => {
     setSelectedMapReportId(report.id)
+    setMapFocusKey((k) => k + 1)
     mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
@@ -259,13 +296,19 @@ export function ReportsPage() {
           </CardHeader>
           <CardContent>
             <LocationMap
-              reports={filteredReports}
-              selectedReportId={selectedMapReportId ?? undefined}
+              reports={activeMapReports}
+              selectedReportId={effectiveSelectedMapReportId ?? undefined}
+              focusKey={mapFocusKey}
               onSelectReport={(r) => {
                 setSelectedMapReportId(r.id)
                 setModalReport(r)
               }}
               height="400px"
+              emptyMessage={
+                filterStatus === 'resolved'
+                  ? 'Resolved incidents are cleared from the active map.'
+                  : 'No active unresolved location pins match the current filter.'
+              }
             />
           </CardContent>
         </Card>
@@ -293,19 +336,24 @@ export function ReportsPage() {
             />
           ) : (
             <div className="divide-y divide-border">
-              {filteredReports.map((report) => (
+              {filteredReports.map((report) => {
+                const isDeactivatedPatient = isReportForDeactivatedPatient(report, elderlyList)
+                const isMapVisible = isReportVisibleOnMap(report, elderlyList)
+
+                return (
                 <div
                   key={report.id}
-                  className={`py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors p-3 rounded-lg ${
-                    selectedMapReportId === report.id
+                  className={`py-4 px-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 transition-colors rounded-xl ${
+                    effectiveSelectedMapReportId === report.id
                       ? 'bg-primary/5 ring-1 ring-primary/20'
                       : 'hover:bg-muted/30'
                   }`}
                 >
-                  <div className="space-y-1.5 max-w-xl">
+                  <div className="flex-1 min-w-0 space-y-1.5">
                     <div className="flex items-center gap-2.5 flex-wrap">
                       <span className="font-bold text-sm text-foreground">{report.elderlyName}</span>
                       <Badge variant={report.status} />
+                      {isDeactivatedPatient && <Badge variant="deactivated" />}
                       <span className="text-[11px] font-mono text-muted-foreground">
                         ID: {report.id.slice(0, 10)}
                       </span>
@@ -317,9 +365,9 @@ export function ReportsPage() {
                         : 'No written message included by finder.'}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground pt-0.5">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground pt-0.5">
                       <span className="flex items-center gap-1 font-mono">
-                        <MapPin className="w-3.5 h-3.5 text-primary" />
+                        <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
                         {report.latitude.toFixed(5)}, {report.longitude.toFixed(5)}
                       </span>
                       {report.accuracy && (
@@ -328,7 +376,7 @@ export function ReportsPage() {
                         </span>
                       )}
                       <span className="flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5" />
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
                         {new Date(report.createdAt).toLocaleString(undefined, {
                           dateStyle: 'medium',
                           timeStyle: 'short',
@@ -343,77 +391,82 @@ export function ReportsPage() {
                   </div>
 
                   {/* Actions */}
-                  <div className="flex items-center flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-xs min-h-[36px]"
-                      onClick={() => handleFocusReportOnMap(report)}
-                    >
-                      <MapPin className="w-3.5 h-3.5 mr-1 text-primary" />
-                      View on Map
-                    </Button>
+                  <div className="flex flex-col items-stretch lg:items-end gap-2 shrink-0">
+                    <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2">
+                      {isMapVisible && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="min-h-[44px] px-3 text-xs whitespace-nowrap"
+                          onClick={() => handleFocusReportOnMap(report)}
+                        >
+                          <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
+                          <span>View on Map</span>
+                        </Button>
+                      )}
 
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="text-xs min-h-[36px]"
-                      onClick={() => setModalReport(report)}
-                    >
-                      Details
-                    </Button>
-
-                    <a
-                      href={`https://www.google.com/maps?q=${report.latitude},${report.longitude}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex"
-                    >
-                      <Button size="sm" variant="ghost" className="text-xs text-primary min-h-[36px]">
-                        Google Maps <ArrowUpRight className="w-3.5 h-3.5 ml-1" />
-                      </Button>
-                    </a>
-
-                    <a
-                      href={`https://waze.com/ul?ll=${report.latitude},${report.longitude}&navigate=yes`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex"
-                    >
-                      <Button size="sm" variant="ghost" className="text-xs text-sky-600 dark:text-sky-400 min-h-[36px]">
-                        Waze <Navigation className="w-3.5 h-3.5 ml-1" />
-                      </Button>
-                    </a>
-
-                    {/* Quick status actions */}
-                    {report.status === 'pending' && (
                       <Button
                         size="sm"
                         variant="secondary"
-                        className="text-xs min-h-[36px]"
-                        disabled={isUpdatingStatus}
-                        onClick={() => handleUpdateStatus(report.id, 'contacted')}
+                        className="min-h-[44px] px-3.5 text-xs whitespace-nowrap"
+                        onClick={() => setModalReport(report)}
                       >
-                        <PhoneCall className="w-3.5 h-3.5 mr-1" />
-                        Mark Contacted
+                        Details
                       </Button>
-                    )}
 
-                    {report.status !== 'resolved' && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        className="text-xs min-h-[36px]"
-                        disabled={isUpdatingStatus}
-                        onClick={() => handleUpdateStatus(report.id, 'resolved')}
+                      <a
+                        href={`https://www.google.com/maps?q=${report.latitude},${report.longitude}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg border border-border bg-background text-xs font-medium text-primary hover:bg-accent transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                        Resolve
-                      </Button>
+                        <span>Google Maps</span>
+                        <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                      </a>
+
+                      <a
+                        href={`https://waze.com/ul?ll=${report.latitude},${report.longitude}&navigate=yes`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg border border-border bg-background text-xs font-medium text-sky-600 dark:text-sky-400 hover:bg-accent transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span>Waze</span>
+                        <Navigation className="w-3.5 h-3.5 shrink-0" />
+                      </a>
+                    </div>
+
+                    {/* Quick status actions */}
+                    {report.status !== 'resolved' && (
+                      <div className="flex flex-wrap items-center sm:justify-end gap-2">
+                        {report.status === 'pending' && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="flex-1 sm:flex-initial min-h-[44px] px-3.5 text-xs whitespace-nowrap"
+                            disabled={updatingReportIds.has(report.id)}
+                            onClick={() => handleUpdateStatus(report.id, 'contacted')}
+                          >
+                            <PhoneCall className="w-3.5 h-3.5 shrink-0" />
+                            <span>Mark Contacted</span>
+                          </Button>
+                        )}
+
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          className="flex-1 sm:flex-initial min-h-[44px] px-4 text-xs whitespace-nowrap"
+                          disabled={updatingReportIds.has(report.id)}
+                          onClick={() => handleUpdateStatus(report.id, 'resolved')}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Resolve</span>
+                        </Button>
+                      </div>
                     )}
                   </div>
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </CardContent>
@@ -495,7 +548,7 @@ export function ReportsPage() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={isUpdatingStatus}
+                    disabled={updatingReportIds.has(modalReport.id)}
                     onClick={() => handleUpdateStatus(modalReport.id, 'contacted')}
                   >
                     <PhoneCall className="w-3.5 h-3.5 mr-1" />
@@ -506,7 +559,7 @@ export function ReportsPage() {
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={isUpdatingStatus}
+                    disabled={updatingReportIds.has(modalReport.id)}
                     onClick={() => handleUpdateStatus(modalReport.id, 'resolved')}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
@@ -517,7 +570,7 @@ export function ReportsPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={isUpdatingStatus}
+                    disabled={updatingReportIds.has(modalReport.id)}
                     onClick={() => handleUpdateStatus(modalReport.id, 'pending')}
                   >
                     <RotateCcw className="w-3.5 h-3.5 mr-1" />

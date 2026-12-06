@@ -4,17 +4,99 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  deleteField,
   query,
   orderBy,
   onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore'
-import { db } from '../firebase/firebase'
+import { auth, db } from '../firebase/firebase'
 import { MOCK_LOCATION_REPORTS } from '../../utils/mockData'
 import type { LocationReport, ReportStatus } from '../../types'
 
 const REPORTS_COLLECTION = 'location_reports'
 const LOCAL_REPORTS_STORAGE_KEY = 'safetrack_location_reports'
+const DELETED_ELDERLY_REFS_KEY = 'safetrack_deleted_elderly_refs'
+
+let latestKnownReports: LocationReport[] = [...MOCK_LOCATION_REPORTS]
+
+const getDeletedElderlyRefs = (): string[] => {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = localStorage.getItem(DELETED_ELDERLY_REFS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed.filter((v): v is string => typeof v === 'string')
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return []
+}
+
+const saveDeletedElderlyRefs = (refs: string[]): void => {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.setItem(DELETED_ELDERLY_REFS_KEY, JSON.stringify(Array.from(new Set(refs))))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export const clearDeletedElderlyRef = (elderlyId?: string, qrToken?: string): void => {
+  const toClear = new Set([elderlyId, qrToken].filter((v): v is string => Boolean(v)))
+  if (toClear.size === 0) return
+  const current = getDeletedElderlyRefs()
+  const next = current.filter((ref) => !toClear.has(ref))
+  if (next.length !== current.length) {
+    saveDeletedElderlyRefs(next)
+  }
+}
+
+const isReportDeletedForElderly = (report: LocationReport, deletedRefs: Set<string>): boolean => {
+  if (deletedRefs.size === 0) return false
+  return Boolean(
+    (report.elderlyId && deletedRefs.has(report.elderlyId)) ||
+      (report.qrToken && deletedRefs.has(report.qrToken)),
+  )
+}
+
+export const removeReportsForElderly = async (
+  elderlyId: string,
+  qrToken?: string,
+): Promise<void> => {
+  const refsToMark = [elderlyId, qrToken].filter((v): v is string => Boolean(v))
+  if (refsToMark.length > 0) {
+    saveDeletedElderlyRefs([...getDeletedElderlyRefs(), ...refsToMark])
+  }
+
+  try {
+    const existing = getLocalLocationReports()
+    const filtered = existing.filter((r) => {
+      if (elderlyId && r.elderlyId === elderlyId) return false
+      if (qrToken && (r.qrToken === qrToken || r.elderlyId === qrToken)) return false
+      return true
+    })
+    localStorage.setItem(LOCAL_REPORTS_STORAGE_KEY, JSON.stringify(filtered))
+    latestKnownReports = latestKnownReports.filter((r) => {
+      if (elderlyId && r.elderlyId === elderlyId) return false
+      if (qrToken && (r.qrToken === qrToken || r.elderlyId === qrToken)) return false
+      return true
+    })
+    window.dispatchEvent(new CustomEvent('safetrack_reports_updated'))
+  } catch (err) {
+    console.warn('Failed to remove local reports for deleted elderly:', err)
+  }
+
+  try {
+    const params = new URLSearchParams()
+    if (elderlyId) params.set('elderlyId', elderlyId)
+    if (qrToken) params.set('qrToken', qrToken)
+    await fetch(`/api/reports?${params.toString()}`, { method: 'DELETE' })
+  } catch (apiErr) {
+    console.warn('Cross-device reports API DELETE warning:', apiErr)
+  }
+}
 
 /**
  * Retrieve reports cached in browser localStorage
@@ -54,56 +136,99 @@ export const saveLocationReportLocally = (report: LocationReport): void => {
 }
 
 /**
- * Update report status in localStorage
+ * Update report status in localStorage (upserting mock/remote reports if needed)
  */
 export const updateLocationReportLocally = (
   reportId: string,
   newStatus: ReportStatus,
-): void => {
+  fallbackReport?: LocationReport,
+): LocationReport | null => {
   try {
     const existing = getLocalLocationReports()
     const idx = existing.findIndex((r) => r.id === reportId)
     const now = new Date().toISOString()
-    if (idx >= 0) {
-      existing[idx] = {
-        ...existing[idx],
-        status: newStatus,
-        ...(newStatus === 'resolved' ? { resolvedAt: now } : {}),
-      }
-      localStorage.setItem(LOCAL_REPORTS_STORAGE_KEY, JSON.stringify(existing))
-      window.dispatchEvent(new CustomEvent('safetrack_reports_updated'))
+    const base =
+      (idx >= 0 ? existing[idx] : undefined) ||
+      latestKnownReports.find((r) => r.id === reportId) ||
+      MOCK_LOCATION_REPORTS.find((r) => r.id === reportId) ||
+      fallbackReport
+
+    if (!base) return null
+
+    const updated: LocationReport = {
+      ...base,
+      status: newStatus,
+      updatedAt: now,
     }
+    if (newStatus === 'resolved') {
+      updated.resolvedAt = base.resolvedAt || now
+    } else {
+      delete updated.resolvedAt
+    }
+
+    if (idx >= 0) {
+      existing[idx] = updated
+    } else {
+      existing.unshift(updated)
+    }
+
+    localStorage.setItem(LOCAL_REPORTS_STORAGE_KEY, JSON.stringify(existing))
+    window.dispatchEvent(new CustomEvent('safetrack_reports_updated', { detail: updated }))
+    return updated
   } catch (err) {
     console.warn('Failed to update report status in localStorage:', err)
+    return null
   }
 }
 
+const getReportVersionTime = (report: LocationReport): number => {
+  const raw = report.updatedAt || report.resolvedAt || report.createdAt
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 /**
- * Deduplicate and sort report arrays by newest createdAt
+ * Deduplicate and sort report arrays by newest createdAt, preserving the most recent status update
  */
 const mergeReportArrays = (...arrays: LocationReport[][]): LocationReport[] => {
+  const deletedRefs = new Set(getDeletedElderlyRefs())
   const map = new Map<string, LocationReport>()
+
   for (const arr of arrays) {
     if (!Array.isArray(arr)) continue
     for (const r of arr) {
-      if (!r || !r.id) continue
+      if (!r || !r.id || isReportDeletedForElderly(r, deletedRefs)) continue
       const prev = map.get(r.id)
       if (!prev) {
         map.set(r.id, r)
       } else {
-        // Merge fields: prefer newer updates, preserved resolvedAt, etc.
-        map.set(r.id, {
+        const rTime = getReportVersionTime(r)
+        const prevTime = getReportVersionTime(prev)
+        const preferIncoming = rTime >= prevTime
+        const winningStatus = preferIncoming ? r.status || prev.status : prev.status || r.status
+        const merged: LocationReport = {
           ...prev,
           ...r,
-          status: r.status || prev.status,
-          resolvedAt: r.resolvedAt || prev.resolvedAt,
-        })
+          status: winningStatus,
+          updatedAt: preferIncoming ? r.updatedAt || prev.updatedAt : prev.updatedAt || r.updatedAt,
+        }
+        if (winningStatus === 'resolved') {
+          merged.resolvedAt = preferIncoming
+            ? r.resolvedAt || prev.resolvedAt
+            : prev.resolvedAt || r.resolvedAt
+        } else {
+          delete merged.resolvedAt
+        }
+        map.set(r.id, merged)
       }
     }
   }
-  return Array.from(map.values()).sort(
+
+  const sorted = Array.from(map.values()).sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
   )
+  latestKnownReports = sorted
+  return sorted
 }
 
 /**
@@ -231,6 +356,7 @@ export const subscribeToLocationReports = (
   let apiReports: LocationReport[] = []
   let firestoreReports: LocationReport[] = []
   let isUnsubscribed = false
+  let lastBroadcastSignature = ''
 
   const broadcast = () => {
     if (isUnsubscribed) return
@@ -241,6 +367,9 @@ export const subscribeToLocationReports = (
       apiReports,
       firestoreReports,
     )
+    const signature = JSON.stringify(merged)
+    if (signature === lastBroadcastSignature) return
+    lastBroadcastSignature = signature
     callback(merged)
   }
 
@@ -273,6 +402,7 @@ export const subscribeToLocationReports = (
     syncFromApi()
   }
   window.addEventListener('safetrack_reports_updated', handleLocalUpdate)
+  window.addEventListener('safetrack-elderly-updated', handleLocalUpdate)
   window.addEventListener('storage', handleLocalUpdate)
 
   // 3. Remote Firestore onSnapshot listener
@@ -303,49 +433,58 @@ export const subscribeToLocationReports = (
     isUnsubscribed = true
     clearInterval(intervalId)
     window.removeEventListener('safetrack_reports_updated', handleLocalUpdate)
+    window.removeEventListener('safetrack-elderly-updated', handleLocalUpdate)
     window.removeEventListener('storage', handleLocalUpdate)
     unsubscribeFirestore()
   }
 }
 
 /**
- * Caregiver status update (contacted, resolved)
+ * Caregiver status update (contacted, resolved, reopened)
  */
 export const updateReportStatusInFirestore = async (
   reportId: string,
   newStatus: ReportStatus,
+  fallbackReport?: LocationReport,
 ): Promise<void> => {
-  // 1. Update local storage immediately
-  updateLocationReportLocally(reportId, newStatus)
+  // 1. Update local storage immediately (upserting mock/remote records if needed)
+  const updatedReport = updateLocationReportLocally(reportId, newStatus, fallbackReport)
+  const now = updatedReport?.updatedAt || new Date().toISOString()
 
   // 2. Cross-device sync: PATCH to Vite server
   try {
     await fetch(`/api/reports/${reportId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: newStatus }),
+      body: JSON.stringify({
+        status: newStatus,
+        updatedAt: now,
+        ...(newStatus === 'resolved' ? { resolvedAt: updatedReport?.resolvedAt || now } : {}),
+        ...(updatedReport ? { report: updatedReport } : {}),
+      }),
     })
   } catch (apiErr) {
     console.warn('Reports API PATCH warning:', apiErr)
   }
 
-  // 3. Attempt Firestore update with timeout
-  try {
-    const docRef = doc(db, REPORTS_COLLECTION, reportId)
-    const now = new Date().toISOString()
-    const updates: Record<string, unknown> = {
-      status: newStatus,
-    }
-    if (newStatus === 'resolved') {
-      updates.resolvedAt = now
-    }
-    await Promise.race([
-      updateDoc(docRef, updates),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Firestore updateDoc timeout')), 2500),
-      ),
-    ])
-  } catch (firestoreErr) {
-    console.warn('Firestore updateDoc skipped or offline:', firestoreErr)
+  // 3. Skip authenticated-only Firestore update when running without Firebase Auth (e.g. Demo mode)
+  if (!auth.currentUser) {
+    return
   }
+
+  // 4. Sync Firestore updateDoc in the background without blocking UI buttons for 2.5s
+  const docRef = doc(db, REPORTS_COLLECTION, reportId)
+  const updates: Record<string, unknown> = {
+    status: newStatus,
+    updatedAt: now,
+    resolvedAt: newStatus === 'resolved' ? updatedReport?.resolvedAt || now : deleteField(),
+  }
+  void Promise.race([
+    updateDoc(docRef, updates),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Firestore updateDoc timeout')), 2500),
+    ),
+  ]).catch((firestoreErr) => {
+    console.warn('Firestore updateDoc skipped or offline:', firestoreErr)
+  })
 }

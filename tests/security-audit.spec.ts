@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { MOCK_ELDERLY_PROFILES } from '../src/utils/mockData'
+import type { ElderlyProfile } from '../src/types'
 
 test.describe('Module 07: Security, Privacy, and Accessibility Audit', () => {
   test('should enforce route guards and redirect unauthenticated visitors away from caregiver portal', async ({
@@ -66,7 +67,9 @@ test.describe('Module 07: Security, Privacy, and Accessibility Audit', () => {
     page,
   }) => {
     // Danilo Bautista (deactivated bracelet in mock data)
-    const deactivatedSenior = MOCK_ELDERLY_PROFILES.find((e) => e.qrStatus === 'deactivated')
+    const deactivatedSenior = MOCK_ELDERLY_PROFILES.find(
+      (e: ElderlyProfile) => e.qrStatus === 'deactivated',
+    )
     expect(deactivatedSenior).toBeDefined()
 
     await page.goto(`/s/${deactivatedSenior!.qrToken}`)
@@ -133,9 +136,15 @@ test.describe('Module 07: Security, Privacy, and Accessibility Audit', () => {
     await page.getByRole('button', { name: /Continue as Demo Caregiver/i }).click()
     await expect(page).toHaveURL(/.*dashboard/)
 
-    // Check ThemeToggle button has aria-label
-    const themeBtn = page.getByRole('button', { name: /Switch to (light|dark) mode/i })
-    await expect(themeBtn).toBeVisible()
+    // Check ThemeToggle buttons in TopNav (banner) and Sidebar (complementary) have accessible aria-labels
+    const bannerThemeBtn = page
+      .getByRole('banner')
+      .getByRole('button', { name: /Switch to (light|dark) mode/i })
+    const sidebarThemeBtn = page
+      .getByRole('complementary')
+      .getByRole('button', { name: /Switch to (light|dark) mode/i })
+    await expect(bannerThemeBtn).toBeVisible()
+    await expect(sidebarThemeBtn).toBeVisible()
 
     // Check sidebar navigation items
     await expect(page.getByRole('link', { name: /Dashboard/i })).toBeVisible()

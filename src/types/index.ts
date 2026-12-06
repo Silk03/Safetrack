@@ -30,6 +30,7 @@ export interface LocationReport {
   finderMessage?: string
   status: ReportStatus
   createdAt: string
+  updatedAt?: string
   resolvedAt?: string
 }
 

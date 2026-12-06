@@ -36,4 +36,54 @@ test.describe('SafeTrack Caregiver Authentication', () => {
     await page.getByRole('button', { name: /Sign Out/i }).click()
     await expect(page).toHaveURL(/.*login/)
   })
+
+  test('should sign in as Demo Caregiver without firing failing HTTP 400 anonymous auth requests', async ({
+    page,
+  }) => {
+    const failedAuthResponses: { url: string; status: number }[] = []
+    const consoleErrors: string[] = []
+
+    page.on('response', (res) => {
+      if (res.url().includes('identitytoolkit.googleapis.com') && res.status() >= 400) {
+        failedAuthResponses.push({ url: res.url(), status: res.status() })
+      }
+    })
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text())
+      }
+    })
+
+    await page.goto('/login')
+    await page.getByRole('button', { name: /Continue as Demo Caregiver/i }).click()
+    await expect(page).toHaveURL(/.*dashboard/)
+    await expect(page.getByRole('heading', { name: /Caregiver Dashboard/i })).toBeVisible()
+
+    // Wait briefly to catch any background auth calls
+    await page.waitForTimeout(1000)
+
+    expect(failedAuthResponses).toEqual([])
+    expect(consoleErrors).toEqual([])
+  })
+
+  test('should support password reset view and redirect authenticated users away from /login', async ({
+    page,
+  }) => {
+    await page.goto('/login')
+
+    // Open Forgot password view
+    await page.getByRole('button', { name: /Forgot password\?/i }).click()
+    await expect(page.getByRole('heading', { name: /Reset Caregiver Password/i })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Send Reset Link/i })).toBeVisible()
+
+    // Return to sign in
+    await page.getByRole('button', { name: /Back to Sign In/i }).click()
+    await expect(page.getByRole('heading', { name: /Caregiver Sign In/i })).toBeVisible()
+
+    // Authenticate and verify /login redirects to /dashboard
+    await page.getByRole('button', { name: /Continue as Demo Caregiver/i }).click()
+    await expect(page).toHaveURL(/.*dashboard/)
+    await page.goto('/login')
+    await expect(page).toHaveURL(/.*dashboard/)
+  })
 })

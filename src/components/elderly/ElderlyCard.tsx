@@ -3,6 +3,7 @@ import { Eye, Edit2, Archive, RefreshCw, Trash2, QrCode, Phone } from 'lucide-re
 import { Card, CardHeader, CardTitle, CardContent } from '../ui/Card'
 import { Button } from '../ui/Button'
 import { Badge } from '../ui/Badge'
+import { calculateAge } from '../../utils/date'
 import type { ElderlyProfile } from '../../types'
 
 interface ElderlyCardProps {
@@ -25,14 +26,6 @@ export function ElderlyCard({
   onDelete,
 }: ElderlyCardProps) {
   const navigate = useNavigate()
-
-  const calculateAge = (dob: string) => {
-    if (!dob) return 0
-    const birthDate = new Date(dob)
-    const diff = Date.now() - birthDate.getTime()
-    const ageDate = new Date(diff)
-    return Math.abs(ageDate.getUTCFullYear() - 1970)
-  }
 
   const age = calculateAge(elderly.dateOfBirth)
   const isDeactivated = elderly.qrStatus === 'deactivated'

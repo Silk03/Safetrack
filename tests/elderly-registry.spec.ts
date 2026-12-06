@@ -120,4 +120,50 @@ test.describe('Elderly Registry Management & Life Cycle', () => {
     // Click deactivated filter
     await deactivatedBtn.click()
   })
+
+  test('should edit a senior profile and allow deleting all records without resurrecting mock data', async ({
+    page,
+    request,
+  }) => {
+    const starterTokens = [
+      'st-tok-a9f83e1c-4b2a-4f51-b8ef-88a213e89c10',
+      'st-tok-e7b39a44-1182-4299-90bc-3ef991ac4471',
+      'st-tok-cc451890-8e12-4201-9a7c-619bf183f092',
+      'st-tok-99a41b2c-33dd-451a-83b9-110294fc6b04',
+    ]
+
+    try {
+      await page.goto('/elderly')
+
+      // Edit first senior
+      await page.getByRole('button', { name: /^Edit$/i }).first().click()
+      await expect(page.getByRole('heading', { name: /Edit Profile:/i })).toBeVisible()
+
+      const updatedName = 'Lourdes Santos Updated'
+      await page.getByLabel(/Full Name \*/i).fill(updatedName)
+      await page.getByRole('button', { name: /Save Changes/i }).click()
+      await expect(page.getByRole('heading', { name: updatedName })).toBeVisible()
+
+      // Delete all records and ensure registry stays empty until Load Starter Seniors is clicked
+      while ((await page.getByRole('button', { name: /Delete Record/i }).count()) > 0) {
+        await page.getByRole('button', { name: /Delete Record/i }).first().click()
+        await page.getByRole('button', { name: /Delete Permanently/i }).click()
+      }
+
+      await expect(page.getByRole('heading', { name: /No registered seniors found/i })).toBeVisible()
+      await page.reload()
+      await expect(page.getByRole('heading', { name: /No registered seniors found/i })).toBeVisible()
+
+      const loadStarterBtn = page.getByRole('button', { name: /Load Starter Seniors/i })
+      await expect(loadStarterBtn).toBeVisible()
+      await loadStarterBtn.click()
+      await expect(page.getByRole('heading', { name: 'Lourdes Santos' })).toBeVisible()
+    } finally {
+      await Promise.all(
+        starterTokens.map((token) =>
+          request.delete(`/api/qr-status?token=${encodeURIComponent(token)}`),
+        ),
+      )
+    }
+  })
 })

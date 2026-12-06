@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
 import {
@@ -34,6 +34,13 @@ export function QrCard({
 }: QrCardProps) {
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [isTogglingStatus, setIsTogglingStatus] = useState(false)
+  const [, setIpVersion] = useState(0)
+
+  useEffect(() => {
+    const onIpChanged = () => setIpVersion((v) => v + 1)
+    window.addEventListener('safetrack-host-ip-changed', onIpChanged)
+    return () => window.removeEventListener('safetrack-host-ip-changed', onIpChanged)
+  }, [])
 
   const publicUrl = getEffectivePublicUrl(profile.qrToken, profile)
   const isActive = profile.qrStatus === 'active'

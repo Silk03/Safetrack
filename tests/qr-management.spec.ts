@@ -82,4 +82,33 @@ test.describe('QR Bracelet Management', () => {
       await expect(pngBtn).toBeVisible()
     }
   })
+
+  test('should update LAN host IP and toggle QR bracelet active status', async ({
+    page,
+    request,
+  }) => {
+    try {
+      await page.goto('/qr')
+
+      // Update LAN host IP
+      await page.getByRole('button', { name: /Change IP/i }).click()
+      const ipInput = page.getByLabel(/Local Wi-Fi IP address/i)
+      await ipInput.fill('192.168.50.99')
+      await page.getByRole('button', { name: /^Save$/i }).click()
+      await expect(page.getByText(/QR scan host IP updated to 192\.168\.50\.99/i)).toBeVisible()
+
+      // Reset to auto-detected IP
+      await page.getByRole('button', { name: /Change IP/i }).click()
+      await page.getByRole('button', { name: /^Auto$/i }).click()
+      await expect(page.getByText(/QR scan host IP reset to auto-detected/i)).toBeVisible()
+
+      // Toggle status on first bracelet
+      const deactivateBtn = page.getByRole('button', { name: /^Deactivate$/i }).first()
+      await expect(deactivateBtn).toBeVisible()
+      await deactivateBtn.click()
+      await expect(page.getByText(/is now DEACTIVATED/i)).toBeVisible()
+    } finally {
+      await request.delete('/api/qr-status?token=st-tok-a9f83e1c-4b2a-4f51-b8ef-88a213e89c10')
+    }
+  })
 })
