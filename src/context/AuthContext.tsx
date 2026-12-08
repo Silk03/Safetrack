@@ -3,7 +3,6 @@ import type { CaregiverUser } from '../types'
 import { AuthContext } from '../hooks/useAuth'
 import {
   loginWithFirebase,
-  registerCaregiverWithFirebase,
   logoutWithFirebase,
   resetPasswordWithFirebase,
   subscribeToAuthChanges,
@@ -69,18 +68,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const registerAccount = async (email: string, pass: string, name: string): Promise<boolean> => {
-    setLoading(true)
-    try {
-      localStorage.removeItem(DEMO_SESSION_KEY)
-      const newUser = await registerCaregiverWithFirebase(email, pass, name)
-      setUser(newUser)
-      return true
-    } finally {
-      setLoading(false)
-    }
-  }
-
   const resetPassword = async (email: string): Promise<void> => {
     await resetPasswordWithFirebase(email)
   }
@@ -105,9 +92,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const isDemoMode = user?.uid === DEMO_CAREGIVER.uid
+
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, registerAccount, resetPassword, logout, loginDemo }}
+      value={{ user, isDemoMode, loading, login, resetPassword, logout, loginDemo }}
     >
       {children}
     </AuthContext.Provider>

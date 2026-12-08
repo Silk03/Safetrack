@@ -15,6 +15,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { QrCard } from '../../components/qr/QrCard'
 import { QrPrintModal } from '../../components/qr/QrPrintModal'
 import { QrRevokeModal } from '../../components/qr/QrRevokeModal'
+import { useAuth } from '../../hooks/useAuth'
 import {
   subscribeToElderlyList,
   getLocalElderlyRecords,
@@ -33,11 +34,14 @@ type StatusFilter = 'all' | 'active' | 'deactivated'
 
 export function QrManagementPage() {
   const navigate = useNavigate()
+  const { user, isDemoMode } = useAuth()
   const [searchParams] = useSearchParams()
   const urlSearch = searchParams.get('search') ?? ''
   const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch)
-  const [profiles, setProfiles] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
-  const [isLoading, setIsLoading] = useState(false)
+  const [profiles, setProfiles] = useState<ElderlyProfile[]>(() =>
+    isDemoMode ? getLocalElderlyRecords() : [],
+  )
+  const [isLoading, setIsLoading] = useState(!isDemoMode)
   const [searchQuery, setSearchQuery] = useState(urlSearch)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
@@ -51,6 +55,13 @@ export function QrManagementPage() {
     devHttpsPort || (typeof window !== 'undefined' && window.location.port ? window.location.port : '5173')
   const isHttpsQrActive =
     Boolean(devHttpsPort) || (typeof window !== 'undefined' && window.location.protocol === 'https:')
+  const isLocalDevHost =
+    import.meta.env.DEV ||
+    (typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'))
+  const hostedOrigin =
+    (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.replace(/\/$/, '') ||
+    (typeof window !== 'undefined' ? window.location.origin : 'https://safe-track-taupe.vercel.app')
   const [isEditingIp, setIsEditingIp] = useState(false)
   const [ipDraft, setIpDraft] = useState<string>(getDevHostIp)
 
@@ -66,21 +77,26 @@ export function QrManagementPage() {
   useEffect(() => {
     const unsubscribe = subscribeToElderlyList(
       (liveProfiles) => {
-        if (liveProfiles && liveProfiles.length > 0) {
-          setProfiles(liveProfiles)
-        } else {
-          setProfiles(getLocalElderlyRecords())
-        }
+        setProfiles(liveProfiles)
         setIsLoading(false)
       },
       (error) => {
-        console.warn('Firestore subscription notice (using fallback local data):', error)
-        setProfiles(getLocalElderlyRecords())
+        console.warn('Elderly subscription error:', error)
+        if (isDemoMode) {
+          setProfiles(getLocalElderlyRecords())
+        } else {
+          setFeedbackMsg({
+            type: 'error',
+            text: error.message || 'Unable to load QR bracelet records from cloud database.',
+          })
+        }
         setIsLoading(false)
       },
+      user?.uid,
+      isDemoMode,
     )
     return () => unsubscribe()
-  }, [])
+  }, [user?.uid, isDemoMode])
 
   // Auto-dismiss notification toast cleanly
   useEffect(() => {
@@ -185,69 +201,86 @@ export function QrManagementPage() {
         </div>
       </div>
 
-      {/* Local Wi-Fi Mobile Scanning Notice */}
-      <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-primary">
-        <div className="flex items-start sm:items-center gap-2">
-          <Smartphone className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
-          <span>
-            <strong>Phone Camera Scanning Enabled:</strong> QR codes encode your{' '}
-            {isHttpsQrActive ? 'HTTPS' : 'local'} Wi-Fi link (
-            <span className="font-mono font-bold">
-              {isHttpsQrActive ? 'https' : 'http'}://{hostIp}:{qrDisplayPort}
-            </span>
-            ) so smartphones on your Wi-Fi automatically prompt for real GPS upon scanning.
-            {!isHttpsQrActive && (
-              <span className="block mt-0.5 text-[11px] opacity-90">
-                For exact phone GPS over Wi-Fi, run <code className="font-mono font-semibold">npm run dev:https</code> so the QR link uses HTTPS.
+      {/* QR Scan Endpoint Banner (Hosted HTTPS vs Local Dev Wi-Fi) */}
+      {isLocalDevHost ? (
+        <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-primary">
+          <div className="flex items-start sm:items-center gap-2">
+            <Smartphone className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong>Phone Camera Scanning Enabled:</strong> QR codes encode your{' '}
+              {isHttpsQrActive ? 'HTTPS' : 'local'} Wi-Fi link (
+              <span className="font-mono font-bold">
+                {isHttpsQrActive ? 'https' : 'http'}://{hostIp}:{qrDisplayPort}
               </span>
-            )}
-          </span>
-        </div>
+              ) so smartphones on your Wi-Fi automatically prompt for real GPS upon scanning.
+              {!isHttpsQrActive && (
+                <span className="block mt-0.5 text-[11px] opacity-90">
+                  For exact phone GPS over Wi-Fi, run <code className="font-mono font-semibold">npm run dev:https</code> so the QR link uses HTTPS.
+                </span>
+              )}
+            </span>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isEditingIp ? (
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={ipDraft}
-                onChange={(e) => setIpDraft(e.target.value)}
-                placeholder="192.168.x.x"
-                aria-label="Local Wi-Fi IP address"
-                className="w-32 px-2.5 py-1.5 rounded-lg border border-border bg-card text-foreground font-mono text-xs min-h-[44px]"
-              />
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isEditingIp ? (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={ipDraft}
+                  onChange={(e) => setIpDraft(e.target.value)}
+                  placeholder="192.168.x.x"
+                  aria-label="Local Wi-Fi IP address"
+                  className="w-32 px-2.5 py-1.5 rounded-lg border border-border bg-card text-foreground font-mono text-xs min-h-[44px]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveHostIp}
+                  className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold text-[11px] min-h-[44px] cursor-pointer"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetHostIp}
+                  className="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground font-semibold text-[11px] min-h-[44px] cursor-pointer"
+                >
+                  Auto
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={handleSaveHostIp}
-                className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-semibold text-[11px] min-h-[44px] cursor-pointer"
+                onClick={() => {
+                  setIpDraft(hostIp)
+                  setIsEditingIp(true)
+                }}
+                className="px-3 py-1.5 rounded-lg border border-primary/30 bg-card/80 text-primary hover:bg-card font-semibold text-[11px] min-h-[44px] cursor-pointer"
               >
-                Save
+                Change IP
               </button>
-              <button
-                type="button"
-                onClick={handleResetHostIp}
-                className="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground font-semibold text-[11px] min-h-[44px] cursor-pointer"
-              >
-                Auto
-              </button>
+            )}
+            <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+              <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+              <span>LAN Wi-Fi</span>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setIpDraft(hostIp)
-                setIsEditingIp(true)
-              }}
-              className="px-3 py-1.5 rounded-lg border border-primary/30 bg-card/80 text-primary hover:bg-card font-semibold text-[11px] min-h-[44px] cursor-pointer"
-            >
-              Change IP
-            </button>
-          )}
-          <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
-            <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-            <span>LAN Wi-Fi</span>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="p-3.5 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-between gap-3 text-xs text-primary">
+          <div className="flex items-start sm:items-center gap-2">
+            <Smartphone className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong>Hosted HTTPS QR Active:</strong> Bracelets link directly to{' '}
+              <span className="font-mono font-bold">{hostedOrigin}</span> so any smartphone camera
+              on cellular or Wi-Fi can open the finder page and share real GPS coordinates.
+            </span>
+          </div>
+          <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>HTTPS Ready</span>
+          </div>
+        </div>
+      )}
 
       {/* Notification Toast Banner */}
       {feedbackMsg && (

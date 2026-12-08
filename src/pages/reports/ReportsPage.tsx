@@ -18,6 +18,7 @@ import { Badge } from '../../components/ui/Badge'
 import { LocationMap } from '../../components/map/LocationMap'
 import { Modal } from '../../components/ui/Modal'
 import { EmptyState } from '../../components/ui/EmptyState'
+import { useAuth } from '../../hooks/useAuth'
 import {
   subscribeToLocationReports,
   updateReportStatusInFirestore,
@@ -29,7 +30,7 @@ import {
   subscribeToElderlyList,
   getLocalElderlyRecords,
 } from '../../services/elderly/elderlyService'
-import { playAlertChime } from '../../utils/audioAlert'
+import { playAlertChime, showBrowserReportNotification } from '../../utils/audioAlert'
 import {
   getActiveMapReports,
   isReportForDeactivatedPatient,
@@ -38,8 +39,13 @@ import {
 import type { ElderlyProfile, LocationReport, ReportStatus } from '../../types'
 
 export function ReportsPage() {
-  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
-  const [reports, setReports] = useState<LocationReport[]>(getInitialStarterReports)
+  const { user, isDemoMode } = useAuth()
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(() =>
+    isDemoMode ? getLocalElderlyRecords() : [],
+  )
+  const [reports, setReports] = useState<LocationReport[]>(() =>
+    isDemoMode ? getInitialStarterReports() : [],
+  )
   const [isMapSyncing, setIsMapSyncing] = useState(true)
   const [selectedMapReportId, setSelectedMapReportId] = useState<string | null>(null)
   const [mapFocusKey, setMapFocusKey] = useState(0)
@@ -67,17 +73,27 @@ export function ReportsPage() {
   useEffect(() => {
     const unsubscribe = subscribeToElderlyList(
       (profiles) => {
-        setElderlyList(profiles && profiles.length > 0 ? profiles : getLocalElderlyRecords())
+        setElderlyList(profiles)
       },
-      () => {
-        setElderlyList(getLocalElderlyRecords())
+      (error) => {
+        if (isDemoMode) {
+          setElderlyList(getLocalElderlyRecords())
+        } else {
+          setStatusNotification({
+            type: 'error',
+            message: error.message || 'Unable to sync elderly profiles.',
+          })
+        }
       },
+      user?.uid,
+      isDemoMode,
     )
     return () => unsubscribe()
-  }, [])
+  }, [user?.uid, isDemoMode])
 
   // Subscribe to real-time Firestore reports
   useEffect(() => {
+    isInitialMount.current = true
     const unsubscribe = subscribeToLocationReports(
       (liveReports) => {
         // Check for newly incoming active reports after initial mount
@@ -90,6 +106,7 @@ export function ReportsPage() {
           )
           if (latestPending) {
             playAlertChime()
+            showBrowserReportNotification(latestPending.elderlyName, latestPending.finderMessage)
             setStatusNotification({
               type: 'alert',
               message: `New Found Location Report received for ${latestPending.elderlyName || 'Senior'}!`,
@@ -102,15 +119,20 @@ export function ReportsPage() {
         isInitialMount.current = false
       },
       (error) => {
-        console.warn('Real-time reports listener notice (continuing with local/API sync):', error)
+        setStatusNotification({
+          type: 'error',
+          message: error.message || 'Unable to sync live location reports from cloud database.',
+        })
       },
       () => {
         setIsMapSyncing(false)
       },
+      user?.uid,
+      isDemoMode,
     )
 
     return () => unsubscribe()
-  }, [])
+  }, [user?.uid, isDemoMode])
 
   // Auto-dismiss notification after 4 seconds
   useEffect(() => {
@@ -172,15 +194,18 @@ export function ReportsPage() {
       )
     }
 
-    setStatusNotification({
-      type: 'success',
-      message: `Incident #${reportId.slice(0, 8)} status marked as ${nextStatus.toUpperCase()}.`,
-    })
-
     try {
       await updateReportStatusInFirestore(reportId, nextStatus, targetReport)
+      setStatusNotification({
+        type: 'success',
+        message: `Incident #${reportId.slice(0, 8)} status marked as ${nextStatus.toUpperCase()}.`,
+      })
     } catch (err) {
-      console.warn('Firestore status update synced in local state:', err)
+      setStatusNotification({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Failed to save incident status update to cloud.',
+      })
     } finally {
       setUpdatingReportIds((prev) => {
         const next = new Set(prev)
@@ -372,8 +397,8 @@ export function ReportsPage() {
                 icon={<MapPin className="w-6 h-6" />}
                 title="No location reports yet"
                 description="Incoming QR scan location reports from finders will appear here and on the live map."
-                actionLabel="Load Sample Reports"
-                onAction={restoreSampleLocationReports}
+                actionLabel={isDemoMode ? 'Load Sample Reports' : undefined}
+                onAction={isDemoMode ? restoreSampleLocationReports : undefined}
               />
             ) : (
               <EmptyState

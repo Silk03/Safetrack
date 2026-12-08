@@ -1,20 +1,14 @@
 import { test, expect } from '@playwright/test'
 
 test.describe('SafeTrack Caregiver Authentication', () => {
-  test('should display login page with sign-in and register tabs', async ({ page }) => {
+  test('should display sign-in form with restricted registration notice', async ({ page }) => {
     await page.goto('/login')
 
     await expect(page.getByRole('heading', { name: 'SafeTrack', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Register', exact: true })).toBeVisible()
-
-    // Switch to register tab
-    await page.getByRole('button', { name: 'Register', exact: true }).click()
-    await expect(page.getByLabel(/Caregiver Full Name/i)).toBeVisible()
-    await expect(page.getByRole('button', { name: /Create Caregiver Account/i })).toBeVisible()
-
-    // Switch back to sign in
-    await page.getByRole('button', { name: 'Sign In', exact: true }).click()
+    await expect(page.getByRole('heading', { name: /Caregiver Sign In/i })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Sign In to Portal/i })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Register', exact: true })).toHaveCount(0)
+    await expect(page.getByText(/Registration is restricted to authorized caregivers/i)).toBeVisible()
     await expect(page.getByLabel(/Caregiver Email/i)).toBeVisible()
     await expect(page.getByLabel(/Password/i)).toBeVisible()
   })

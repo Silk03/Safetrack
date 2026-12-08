@@ -1,25 +1,23 @@
 import { useState, useEffect } from 'react'
 import { Outlet, Navigate, useNavigate } from 'react-router-dom'
-import { Shield } from 'lucide-react'
+import { Shield, Info } from 'lucide-react'
 import { Sidebar } from '../components/layout/Sidebar'
 import { TopNav } from '../components/layout/TopNav'
 import { useAuth } from '../hooks/useAuth'
-import {
-  subscribeToLocationReports,
-  getInitialStarterReports,
-} from '../services/reports/reportService'
-import {
-  subscribeToElderlyList,
-  getLocalElderlyRecords,
-} from '../services/elderly/elderlyService'
+import { subscribeToLocationReports, getInitialStarterReports } from '../services/reports/reportService'
+import { subscribeToElderlyList, getLocalElderlyRecords } from '../services/elderly/elderlyService'
 import { getActivePendingReports } from '../utils/reportVisibility'
 import type { ElderlyProfile, LocationReport } from '../types'
 
 export function ProtectedLayout() {
-  const { user, loading, logout } = useAuth()
+  const { user, isDemoMode, loading, logout } = useAuth()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [reports, setReports] = useState<LocationReport[]>(getInitialStarterReports)
-  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
+  const [reports, setReports] = useState<LocationReport[]>(() =>
+    isDemoMode ? getInitialStarterReports() : [],
+  )
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(() =>
+    isDemoMode ? getLocalElderlyRecords() : [],
+  )
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -29,22 +27,27 @@ export function ProtectedLayout() {
         setReports(liveReports)
       },
       (error) => {
-        console.warn('Layout reports subscription notice (continuing with local/API sync):', error)
+        console.warn('Layout reports subscription notice:', error)
       },
+      undefined,
+      user.uid,
+      isDemoMode,
     )
     const unsubscribeElderly = subscribeToElderlyList(
       (profiles) => {
-        setElderlyList(profiles && profiles.length > 0 ? profiles : getLocalElderlyRecords())
+        setElderlyList(profiles)
       },
-      () => {
-        setElderlyList(getLocalElderlyRecords())
+      (error) => {
+        console.warn('Layout elderly subscription notice:', error)
       },
+      user.uid,
+      isDemoMode,
     )
     return () => {
       unsubscribeReports()
       unsubscribeElderly()
     }
-  }, [user])
+  }, [user, isDemoMode])
 
   // Handle Firebase initial auth state loading
   if (loading) {
@@ -103,6 +106,19 @@ export function ProtectedLayout() {
           pendingReportsCount={pendingReportsCount}
         />
         <main className="flex-1 overflow-y-auto p-4 md:p-8">
+          {isDemoMode && (
+            <div
+              role="status"
+              className="mb-4 max-w-7xl mx-auto rounded-xl border border-amber-300 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2"
+            >
+              <Info className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                <strong>Local Preview Mode:</strong> Changes and mock alerts stay in this browser
+                only. Sign in with an authorized caregiver account to receive real-time phone QR
+                location reports across devices.
+              </span>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

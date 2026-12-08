@@ -735,4 +735,79 @@ test.describe('Public Finder Experience (/s/:token)', () => {
       }
     }
   })
+
+  test('should enforce 1000-character limit on finder message and block stale ?d= URL after senior deletion', async ({
+    page,
+    browser,
+    request,
+  }) => {
+    const patientName = `Delete Tombstone ${Date.now().toString(36)}`
+    let trackedToken = ''
+
+    try {
+      await page.goto('/login')
+      await page.getByRole('button', { name: /Continue as Demo Caregiver/i }).click()
+      await expect(page).toHaveURL(/.*dashboard/)
+
+      await page.goto('/elderly')
+      await page.getByRole('button', { name: /Register Senior/i }).first().click()
+      await page.getByLabel(/Full Name \*/i).fill(patientName)
+      await page.getByLabel(/Date of Birth \*/i).fill('1945-01-15')
+      await page.getByLabel(/Home \/ Care Home Address \*/i).fill('10 Luna St, Malolos')
+      await page.getByLabel(/Emergency Contact Name \*/i).fill('Joel Test (Son)')
+      await page.getByLabel(/Emergency Contact Phone \*/i).fill('+63 917 555 0303')
+      await page
+        .getByLabel(/Assistance Instructions for Finders \*/i)
+        .fill('Stay nearby and call Joel.')
+      await page.getByRole('button', { name: /Save and Generate QR Bracelet/i }).click()
+      await expect(page.getByText(new RegExp(`Registered ${patientName}`, 'i'))).toBeVisible()
+
+      await page.goto('/qr')
+      await page.getByPlaceholder(/Search by senior name, phone, or token/i).fill(patientName)
+      const qrLink = page.getByRole('main').locator('a[href*="?d="]').first()
+      await expect(qrLink).toBeVisible()
+      const href = await qrLink.getAttribute('href')
+      expect(href).toContain('?d=')
+      const parsedUrl = new URL(href!)
+      const staleRelativeUrl = `${parsedUrl.pathname}${parsedUrl.search}`
+      trackedToken = parsedUrl.pathname.replace('/s/', '')
+
+      // Verify 1000-char limit on finder message in active view
+      const msgCheckContext = await browser.newContext({
+        permissions: ['geolocation'],
+        geolocation: { latitude: 14.8358, longitude: 120.8142 },
+      })
+      try {
+        const msgPage = await msgCheckContext.newPage()
+        await msgPage.goto(staleRelativeUrl)
+        const msgInput = msgPage.getByLabel(/Optional Note for Caregiver:/i)
+        await expect(msgInput).toHaveAttribute('maxlength', '1000')
+      } finally {
+        await msgCheckContext.close()
+      }
+
+      // Delete senior permanently
+      await page.goto('/elderly')
+      await page.getByPlaceholder(/Search by name/i).fill(patientName)
+      await page.getByRole('button', { name: /Delete Record/i }).first().click()
+      await page.getByRole('button', { name: /Delete Permanently/i }).click()
+      await expect(page.getByText(new RegExp(`Permanently removed record for ${patientName}`, 'i'))).toBeVisible()
+
+      // Unauthenticated browser opening stale ?d= URL must show Invalid or Expired QR Code
+      const unauthContext = await browser.newContext()
+      try {
+        const unauthPage = await unauthContext.newPage()
+        await unauthPage.goto(staleRelativeUrl)
+        await expect(
+          unauthPage.getByRole('heading', { name: /Invalid or Expired QR Code/i }),
+        ).toBeVisible()
+      } finally {
+        await unauthContext.close()
+      }
+    } finally {
+      if (trackedToken) {
+        await request.delete(`/api/qr-status?token=${encodeURIComponent(trackedToken)}`)
+      }
+    }
+  })
 })

@@ -190,6 +190,8 @@ export function PinPickerMap({
     })
   }
 
+  const lastSearchAtRef = useRef(0)
+
   const handleSearchPlace = async () => {
     const query = searchQuery.trim()
     if (!query) {
@@ -198,17 +200,43 @@ export function PinPickerMap({
       return
     }
 
+    const now = Date.now()
+    if (now - lastSearchAtRef.current < 1000) {
+      setSearchMessage('Please wait a moment before searching again.')
+      return
+    }
+    lastSearchAtRef.current = now
+
     setIsSearching(true)
     setSearchMessage(null)
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query)}`,
-        { headers: { Accept: 'application/json' } },
-      )
-      if (!res.ok) {
-        throw new Error(`Search failed (${res.status})`)
+      let data: NominatimResult[] | null = null
+
+      if (!import.meta.env.DEV) {
+        try {
+          const proxyRes = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`, {
+            headers: { Accept: 'application/json' },
+          })
+          const contentType = proxyRes.headers.get('content-type') || ''
+          if (proxyRes.ok && contentType.includes('application/json')) {
+            data = (await proxyRes.json()) as NominatimResult[]
+          }
+        } catch {
+          // Fall back to direct Nominatim below
+        }
       }
-      const data = (await res.json()) as NominatimResult[]
+
+      if (!data) {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query)}`,
+          { headers: { Accept: 'application/json' } },
+        )
+        if (!res.ok) {
+          throw new Error(`Search failed (${res.status})`)
+        }
+        data = (await res.json()) as NominatimResult[]
+      }
+
       if (!Array.isArray(data) || data.length === 0) {
         setSearchResults([])
         setSearchMessage('No matching places found. Try a town or landmark name, or tap the map directly.')

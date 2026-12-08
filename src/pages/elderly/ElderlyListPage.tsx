@@ -40,9 +40,11 @@ import { elderlyFormSchema, type ElderlyFormData } from '../../schemas/elderlySc
 import type { ElderlyProfile } from '../../types'
 
 export function ElderlyListPage() {
-  const { user } = useAuth()
-  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
-  const [isLoading, setIsLoading] = useState(false)
+  const { user, isDemoMode } = useAuth()
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(() =>
+    isDemoMode ? getLocalElderlyRecords() : [],
+  )
+  const [isLoading, setIsLoading] = useState(!isDemoMode)
   const [firestoreError, setFirestoreError] = useState<string | null>(null)
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -105,10 +107,12 @@ export function ElderlyListPage() {
         setFirestoreError(error.message || 'Failed to sync elderly records.')
         setIsLoading(false)
       },
+      user?.uid,
+      isDemoMode,
     )
 
     return () => unsubscribe()
-  }, [])
+  }, [user?.uid, isDemoMode])
 
   // Auto-dismiss toast notification cleanly
   useEffect(() => {
@@ -213,35 +217,49 @@ export function ElderlyListPage() {
 
   // Handle archive (deactivate QR bracelet without deleting medical profile)
   const handleArchive = async (profile: ElderlyProfile) => {
+    const prevStatus = profile.qrStatus
     setElderlyList((prev) =>
       prev.map((p) => (p.id === profile.id ? { ...p, qrStatus: 'deactivated' } : p)),
     )
-    setNotification({
-      type: 'success',
-      message: `Archived profile for ${profile.fullName}. Emergency QR bracelet is now deactivated.`,
-    })
 
     try {
       await archiveElderlyProfile(profile.id, profile.qrToken)
+      setNotification({
+        type: 'success',
+        message: `Archived profile for ${profile.fullName}. Emergency QR bracelet is now deactivated.`,
+      })
     } catch (err) {
-      console.warn('Archive notice:', err)
+      setElderlyList((prev) =>
+        prev.map((p) => (p.id === profile.id ? { ...p, qrStatus: prevStatus } : p)),
+      )
+      setNotification({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to archive senior profile.',
+      })
     }
   }
 
   // Handle restore (reactivate QR bracelet)
   const handleRestore = async (profile: ElderlyProfile) => {
+    const prevStatus = profile.qrStatus
     setElderlyList((prev) =>
       prev.map((p) => (p.id === profile.id ? { ...p, qrStatus: 'active' } : p)),
     )
-    setNotification({
-      type: 'success',
-      message: `Restored ${profile.fullName}. Emergency QR bracelet is active again.`,
-    })
 
     try {
       await restoreElderlyProfile(profile.id, profile.qrToken)
+      setNotification({
+        type: 'success',
+        message: `Restored ${profile.fullName}. Emergency QR bracelet is active again.`,
+      })
     } catch (err) {
-      console.warn('Restore notice:', err)
+      setElderlyList((prev) =>
+        prev.map((p) => (p.id === profile.id ? { ...p, qrStatus: prevStatus } : p)),
+      )
+      setNotification({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to restore senior profile.',
+      })
     }
   }
 
@@ -249,17 +267,20 @@ export function ElderlyListPage() {
   const confirmDelete = async () => {
     if (!deletingProfile) return
     const target = deletingProfile
-    setElderlyList((prev) => prev.filter((p) => p.id !== target.id))
     setDeletingProfile(null)
-    setNotification({
-      type: 'success',
-      message: `Permanently removed record for ${target.fullName}.`,
-    })
 
     try {
       await deleteElderlyProfile(target.id, target.qrToken)
+      setElderlyList((prev) => prev.filter((p) => p.id !== target.id))
+      setNotification({
+        type: 'success',
+        message: `Permanently removed record for ${target.fullName}.`,
+      })
     } catch (err: unknown) {
-      console.warn('Delete notice:', err)
+      setNotification({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to delete senior profile.',
+      })
     }
   }
 
@@ -308,7 +329,7 @@ export function ElderlyListPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {elderlyList.length === 0 && !isLoading && (
+          {isDemoMode && elderlyList.length === 0 && !isLoading && (
             <Button
               variant="outline"
               size="md"

@@ -41,3 +41,26 @@ export function playAlertChime(): void {
     // Fail silently if browser blocks audio autoplay before user interaction
   }
 }
+
+/**
+ * Triggers a desktop/mobile browser Notification for an incoming found-location report
+ * when the caregiver has previously granted Notification permission.
+ */
+export function showBrowserReportNotification(elderlyName: string, finderMessage?: string): void {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') return
+  if (Notification.permission !== 'granted') return
+  try {
+    const notification = new Notification(`SafeTrack Alert: ${elderlyName}`, {
+      body: finderMessage
+        ? `Location reported: "${finderMessage}"`
+        : 'A public finder just submitted a GPS location pin.',
+      tag: `safetrack-report-${elderlyName}`,
+    })
+    notification.onclick = () => {
+      window.focus()
+      notification.close()
+    }
+  } catch {
+    // Ignore environments that restrict Notification constructor
+  }
+}

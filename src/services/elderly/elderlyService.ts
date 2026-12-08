@@ -3,6 +3,7 @@ import {
   doc,
   getDocs,
   getDoc,
+  where,
   writeBatch,
   query,
   orderBy,
@@ -18,9 +19,27 @@ import type { ElderlyProfile, PublicElderlyView, QrStatus } from '../../types'
 const ELDERLY_COLLECTION = 'elderly'
 const PUBLIC_COLLECTION = 'public_profiles'
 const LOCAL_STORAGE_KEY = 'safetrack_elderly_local_records'
+const CLOUD_WRITE_TIMEOUT_MS = 8000
+
+const isCloudCaregiverSession = (isDemoMode = false): boolean =>
+  Boolean(auth.currentUser && !isDemoMode)
+
+const withTimeout = async <T>(promise: Promise<T>, ms: number, message: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
 
 /**
- * Local storage helpers for offline resilience & demo mode
+ * Local storage helpers for offline preview & demo mode
  */
 export const getLocalElderlyRecords = (): ElderlyProfile[] => {
   if (typeof window === 'undefined') return MOCK_ELDERLY_PROFILES
@@ -86,43 +105,49 @@ export const deleteElderlyProfileLocally = (id: string): void => {
 }
 
 /**
- * Fetch all elderly profiles once
+ * Fetch all elderly profiles once for the active caregiver
  */
-export const getElderlyList = async (): Promise<ElderlyProfile[]> => {
-  if (!auth.currentUser) {
+export const getElderlyList = async (
+  caregiverId?: string,
+  isDemoMode = false,
+): Promise<ElderlyProfile[]> => {
+  const uid = caregiverId || auth.currentUser?.uid
+  if (!isCloudCaregiverSession(isDemoMode) || !uid) {
     return getLocalElderlyRecords()
   }
 
-  try {
-    const q = query(collection(db, ELDERLY_COLLECTION), orderBy('createdAt', 'desc'))
-    const snapshot = await getDocs(q)
-    const list = snapshot.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<ElderlyProfile, 'id'>),
-    }))
-    if (list.length > 0) return list
-  } catch {
-    // fallback
-  }
-  return getLocalElderlyRecords()
+  const q = query(
+    collection(db, ELDERLY_COLLECTION),
+    where('caregiverId', '==', uid),
+    orderBy('createdAt', 'desc'),
+  )
+  const snapshot = await getDocs(q)
+  return snapshot.docs.map((d) => ({
+    id: d.id,
+    ...(d.data() as Omit<ElderlyProfile, 'id'>),
+  }))
 }
 
 /**
- * Real-time listener for elderly profiles collection with resilient local fallback
+ * Real-time listener for elderly profiles scoped to the authenticated caregiver,
+ * with local storage preview in Demo Mode.
  */
 export const subscribeToElderlyList = (
   callback: (profiles: ElderlyProfile[]) => void,
   onError?: (error: Error) => void,
+  caregiverId?: string,
+  isDemoMode = false,
 ): (() => void) => {
-  // Listen for local updates so demo mode and offline creations update reactively
-  const handleLocalUpdate = () => {
-    callback(getLocalElderlyRecords())
-  }
-  if (typeof window !== 'undefined') {
-    window.addEventListener('safetrack-elderly-updated', handleLocalUpdate)
-  }
+  const activeUid = auth.currentUser?.uid
+  const useCloud = !isDemoMode && Boolean(activeUid) && (!caregiverId || caregiverId === activeUid)
 
-  if (!auth.currentUser) {
+  if (!useCloud || !activeUid) {
+    const handleLocalUpdate = () => {
+      callback(getLocalElderlyRecords())
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('safetrack-elderly-updated', handleLocalUpdate)
+    }
     callback(getLocalElderlyRecords())
     return () => {
       if (typeof window !== 'undefined') {
@@ -132,7 +157,11 @@ export const subscribeToElderlyList = (
   }
 
   try {
-    const q = query(collection(db, ELDERLY_COLLECTION), orderBy('createdAt', 'desc'))
+    const q = query(
+      collection(db, ELDERLY_COLLECTION),
+      where('caregiverId', '==', activeUid),
+      orderBy('createdAt', 'desc'),
+    )
     const unsubscribeFirestore = onSnapshot(
       q,
       (snapshot) => {
@@ -140,52 +169,38 @@ export const subscribeToElderlyList = (
           id: d.id,
           ...(d.data() as Omit<ElderlyProfile, 'id'>),
         }))
-        if (firestoreList.length > 0) {
-          // Merge Firestore records with any locally registered profiles
-          const localRecords = getLocalElderlyRecords()
-          const firestoreIds = new Set(firestoreList.map((f) => f.id))
-          const localOnly = localRecords.filter((l) => !firestoreIds.has(l.id))
-          callback([...firestoreList, ...localOnly])
-        } else {
-          callback(getLocalElderlyRecords())
-        }
+        callback(firestoreList)
       },
       (error) => {
-        console.warn('Firestore elderly subscription fallback to local records:', error)
-        callback(getLocalElderlyRecords())
+        console.warn('Firestore elderly subscription error:', error)
         if (onError) onError(error)
       },
     )
 
     return () => {
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('safetrack-elderly-updated', handleLocalUpdate)
-      }
       unsubscribeFirestore()
     }
   } catch (err) {
-    console.warn('Failed to initialize Firestore listener, using local store:', err)
-    callback(getLocalElderlyRecords())
-    return () => {
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('safetrack-elderly-updated', handleLocalUpdate)
-      }
-    }
+    const error = err instanceof Error ? err : new Error('Failed to subscribe to elderly records')
+    if (onError) onError(error)
+    return () => {}
   }
 }
 
 /**
  * Fetch single elderly profile by ID
  */
-export const getElderlyById = async (id: string): Promise<ElderlyProfile | null> => {
-  try {
+export const getElderlyById = async (
+  id: string,
+  isDemoMode = false,
+): Promise<ElderlyProfile | null> => {
+  if (isCloudCaregiverSession(isDemoMode)) {
     const docRef = doc(db, ELDERLY_COLLECTION, id)
     const snapshot = await getDoc(docRef)
     if (snapshot.exists()) {
       return { id: snapshot.id, ...(snapshot.data() as Omit<ElderlyProfile, 'id'>) }
     }
-  } catch {
-    // fallback
+    return null
   }
   const local = getLocalElderlyRecords().find((p) => p.id === id)
   return local || null
@@ -199,48 +214,50 @@ export const createElderlyProfile = async (
 ): Promise<ElderlyProfile> => {
   const newId = `eld-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`
   const now = new Date().toISOString()
+  const cloudUid = auth.currentUser?.uid
 
   const fullProfile: ElderlyProfile = {
     ...profileData,
+    caregiverId: cloudUid || profileData.caregiverId,
     id: newId,
     createdAt: now,
     updatedAt: now,
   }
 
-  // 1. Always update local storage first so registration works 100% reliably
-  saveElderlyProfileLocally(fullProfile)
-  void syncDevQrStatus(fullProfile.qrToken, fullProfile.qrStatus)
-
-  // 2. Attempt Firestore sync in background with a 2.5s safety timeout
-  try {
-    const batch = writeBatch(db)
-    const newDocRef = doc(db, ELDERLY_COLLECTION, newId)
-
-    // Private record
-    batch.set(newDocRef, {
-      ...fullProfile,
-      _serverTimestamp: serverTimestamp(),
-    })
-
-    // Sanitized public projection keyed by unguessable qrToken
-    const publicData: PublicElderlyView = {
-      fullName: fullProfile.fullName,
-      photoUrl: fullProfile.photoUrl || '',
-      emergencyContactName: fullProfile.emergencyContactName,
-      emergencyContactPhone: fullProfile.emergencyContactPhone,
-      assistanceInstructions: fullProfile.assistanceInstructions,
-      qrStatus: fullProfile.qrStatus,
-    }
-    const publicDocRef = doc(db, PUBLIC_COLLECTION, fullProfile.qrToken)
-    batch.set(publicDocRef, publicData)
-
-    await Promise.race([
-      batch.commit(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore timeout')), 2500)),
-    ])
-  } catch (err) {
-    console.warn('Firestore write notice (profile stored in local registry):', err)
+  // Demo / local mode path
+  if (!cloudUid) {
+    saveElderlyProfileLocally(fullProfile)
+    void syncDevQrStatus(fullProfile.qrToken, fullProfile.qrStatus)
+    return fullProfile
   }
+
+  // Authenticated Cloud Firestore write (must succeed so public QR exists across devices)
+  const batch = writeBatch(db)
+  const newDocRef = doc(db, ELDERLY_COLLECTION, newId)
+
+  batch.set(newDocRef, {
+    ...fullProfile,
+    _serverTimestamp: serverTimestamp(),
+  })
+
+  const publicData: PublicElderlyView = {
+    caregiverId: cloudUid,
+    fullName: fullProfile.fullName,
+    photoUrl: fullProfile.photoUrl || '',
+    emergencyContactName: fullProfile.emergencyContactName,
+    emergencyContactPhone: fullProfile.emergencyContactPhone,
+    assistanceInstructions: fullProfile.assistanceInstructions,
+    qrStatus: fullProfile.qrStatus,
+    deleted: false,
+  }
+  const publicDocRef = doc(db, PUBLIC_COLLECTION, fullProfile.qrToken)
+  batch.set(publicDocRef, publicData)
+
+  await withTimeout(
+    batch.commit(),
+    CLOUD_WRITE_TIMEOUT_MS,
+    'Could not save senior profile to cloud database. Please check your connection and try again.',
+  )
 
   return fullProfile
 }
@@ -253,51 +270,54 @@ export const updateElderlyProfile = async (
   updates: Partial<ElderlyProfile>,
   currentQrToken?: string,
 ): Promise<void> => {
-  updateElderlyProfileLocally(id, updates)
-  if (updates.qrToken && currentQrToken && updates.qrToken !== currentQrToken) {
-    void syncDevQrStatus(currentQrToken, 'deactivated', { revoked: true })
-    void syncDevQrStatus(updates.qrToken, updates.qrStatus ?? 'active')
-  } else if (updates.qrStatus !== undefined) {
-    const token = updates.qrToken || currentQrToken
-    if (token) void syncDevQrStatus(token, updates.qrStatus)
-  }
+  const cloudUid = auth.currentUser?.uid
 
-  try {
-    const batch = writeBatch(db)
-    const docRef = doc(db, ELDERLY_COLLECTION, id)
-    const now = new Date().toISOString()
-
-    batch.update(docRef, {
-      ...updates,
-      updatedAt: now,
-    })
-
-    const token = updates.qrToken || currentQrToken
-    if (token) {
-      const publicDocRef = doc(db, PUBLIC_COLLECTION, token)
-      const publicUpdates: Partial<PublicElderlyView> = {}
-      if (updates.fullName !== undefined) publicUpdates.fullName = updates.fullName
-      if (updates.photoUrl !== undefined) publicUpdates.photoUrl = updates.photoUrl
-      if (updates.emergencyContactName !== undefined)
-        publicUpdates.emergencyContactName = updates.emergencyContactName
-      if (updates.emergencyContactPhone !== undefined)
-        publicUpdates.emergencyContactPhone = updates.emergencyContactPhone
-      if (updates.assistanceInstructions !== undefined)
-        publicUpdates.assistanceInstructions = updates.assistanceInstructions
-      if (updates.qrStatus !== undefined) publicUpdates.qrStatus = updates.qrStatus
-
-      if (Object.keys(publicUpdates).length > 0) {
-        batch.set(publicDocRef, publicUpdates, { merge: true })
-      }
+  if (!cloudUid) {
+    updateElderlyProfileLocally(id, updates)
+    if (updates.qrToken && currentQrToken && updates.qrToken !== currentQrToken) {
+      void syncDevQrStatus(currentQrToken, 'deactivated', { revoked: true })
+      void syncDevQrStatus(updates.qrToken, updates.qrStatus ?? 'active')
+    } else if (updates.qrStatus !== undefined) {
+      const token = updates.qrToken || currentQrToken
+      if (token) void syncDevQrStatus(token, updates.qrStatus)
     }
-
-    await Promise.race([
-      batch.commit(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore timeout')), 2500)),
-    ])
-  } catch (err) {
-    console.warn('Firestore update notice (changes synced locally):', err)
+    return
   }
+
+  const batch = writeBatch(db)
+  const docRef = doc(db, ELDERLY_COLLECTION, id)
+  const now = new Date().toISOString()
+
+  batch.update(docRef, {
+    ...updates,
+    caregiverId: cloudUid,
+    updatedAt: now,
+  })
+
+  const token = updates.qrToken || currentQrToken
+  if (token) {
+    const publicDocRef = doc(db, PUBLIC_COLLECTION, token)
+    const publicUpdates: Partial<PublicElderlyView> = {
+      caregiverId: cloudUid,
+    }
+    if (updates.fullName !== undefined) publicUpdates.fullName = updates.fullName
+    if (updates.photoUrl !== undefined) publicUpdates.photoUrl = updates.photoUrl
+    if (updates.emergencyContactName !== undefined)
+      publicUpdates.emergencyContactName = updates.emergencyContactName
+    if (updates.emergencyContactPhone !== undefined)
+      publicUpdates.emergencyContactPhone = updates.emergencyContactPhone
+    if (updates.assistanceInstructions !== undefined)
+      publicUpdates.assistanceInstructions = updates.assistanceInstructions
+    if (updates.qrStatus !== undefined) publicUpdates.qrStatus = updates.qrStatus
+
+    batch.set(publicDocRef, publicUpdates, { merge: true })
+  }
+
+  await withTimeout(
+    batch.commit(),
+    CLOUD_WRITE_TIMEOUT_MS,
+    'Could not update senior profile in cloud database. Please retry.',
+  )
 }
 
 /**
@@ -308,30 +328,33 @@ export const updateQrStatusInFirestore = async (
   qrToken: string,
   newStatus: QrStatus,
 ): Promise<void> => {
-  updateElderlyProfileLocally(elderlyId, { qrStatus: newStatus })
-  void syncDevQrStatus(qrToken, newStatus)
+  const cloudUid = auth.currentUser?.uid
 
-  try {
-    const batch = writeBatch(db)
-    const now = new Date().toISOString()
-
-    batch.update(doc(db, ELDERLY_COLLECTION, elderlyId), {
-      qrStatus: newStatus,
-      updatedAt: now,
-    })
-    batch.set(
-      doc(db, PUBLIC_COLLECTION, qrToken),
-      { qrStatus: newStatus },
-      { merge: true },
-    )
-
-    await Promise.race([
-      batch.commit(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore timeout')), 2500)),
-    ])
-  } catch (err) {
-    console.warn('Firestore status toggle notice (synced locally):', err)
+  if (!cloudUid) {
+    updateElderlyProfileLocally(elderlyId, { qrStatus: newStatus })
+    void syncDevQrStatus(qrToken, newStatus)
+    return
   }
+
+  const batch = writeBatch(db)
+  const now = new Date().toISOString()
+
+  batch.update(doc(db, ELDERLY_COLLECTION, elderlyId), {
+    caregiverId: cloudUid,
+    qrStatus: newStatus,
+    updatedAt: now,
+  })
+  batch.set(
+    doc(db, PUBLIC_COLLECTION, qrToken),
+    { caregiverId: cloudUid, qrStatus: newStatus },
+    { merge: true },
+  )
+
+  await withTimeout(
+    batch.commit(),
+    CLOUD_WRITE_TIMEOUT_MS,
+    'Could not update QR status in cloud database. Please retry.',
+  )
 }
 
 /**
@@ -363,69 +386,86 @@ export const replaceQrTokenInFirestore = async (
   newToken: string,
   profile: ElderlyProfile,
 ): Promise<void> => {
-  updateElderlyProfileLocally(elderlyId, { qrToken: newToken, qrStatus: 'active' })
-  void syncDevQrStatus(oldToken, 'deactivated', { revoked: true })
-  void syncDevQrStatus(newToken, 'active')
+  const cloudUid = auth.currentUser?.uid
 
-  try {
-    const batch = writeBatch(db)
-    const now = new Date().toISOString()
-
-    // 1. Update private record
-    batch.update(doc(db, ELDERLY_COLLECTION, elderlyId), {
-      qrToken: newToken,
-      qrStatus: 'active',
-      updatedAt: now,
-    })
-
-    // 2. Revoke old public token
-    batch.set(
-      doc(db, PUBLIC_COLLECTION, oldToken),
-      { qrStatus: 'deactivated' },
-      { merge: true },
-    )
-
-    // 3. Create new public projection
-    const newPublicData: PublicElderlyView = {
-      fullName: profile.fullName,
-      photoUrl: profile.photoUrl || '',
-      emergencyContactName: profile.emergencyContactName,
-      emergencyContactPhone: profile.emergencyContactPhone,
-      assistanceInstructions: profile.assistanceInstructions,
-      qrStatus: 'active',
-    }
-    batch.set(doc(db, PUBLIC_COLLECTION, newToken), newPublicData)
-
-    await Promise.race([
-      batch.commit(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore timeout')), 2500)),
-    ])
-  } catch (err) {
-    console.warn('Firestore replace token notice (updated locally):', err)
+  if (!cloudUid) {
+    updateElderlyProfileLocally(elderlyId, { qrToken: newToken, qrStatus: 'active' })
+    void syncDevQrStatus(oldToken, 'deactivated', { revoked: true })
+    void syncDevQrStatus(newToken, 'active')
+    return
   }
+
+  const batch = writeBatch(db)
+  const now = new Date().toISOString()
+
+  batch.update(doc(db, ELDERLY_COLLECTION, elderlyId), {
+    caregiverId: cloudUid,
+    qrToken: newToken,
+    qrStatus: 'active',
+    updatedAt: now,
+  })
+
+  batch.set(
+    doc(db, PUBLIC_COLLECTION, oldToken),
+    { caregiverId: cloudUid, qrStatus: 'deactivated' },
+    { merge: true },
+  )
+
+  const newPublicData: PublicElderlyView = {
+    caregiverId: cloudUid,
+    fullName: profile.fullName,
+    photoUrl: profile.photoUrl || '',
+    emergencyContactName: profile.emergencyContactName,
+    emergencyContactPhone: profile.emergencyContactPhone,
+    assistanceInstructions: profile.assistanceInstructions,
+    qrStatus: 'active',
+    deleted: false,
+  }
+  batch.set(doc(db, PUBLIC_COLLECTION, newToken), newPublicData)
+
+  await withTimeout(
+    batch.commit(),
+    CLOUD_WRITE_TIMEOUT_MS,
+    'Could not replace QR bracelet token in cloud database. Please retry.',
+  )
 }
 
 /**
- * Delete elderly profile and its associated public projection permanently
+ * Delete elderly profile and tombstone its public projection so stale ?d= QR codes stay blocked
  */
 export const deleteElderlyProfile = async (id: string, qrToken: string): Promise<void> => {
-  deleteElderlyProfileLocally(id)
-  if (qrToken) {
-    void syncDevQrStatus(qrToken, 'deactivated', { deleted: true })
-  }
-  await removeReportsForElderly(id, qrToken)
+  const cloudUid = auth.currentUser?.uid
 
-  try {
-    const batch = writeBatch(db)
-    batch.delete(doc(db, ELDERLY_COLLECTION, id))
+  if (!cloudUid) {
+    deleteElderlyProfileLocally(id)
     if (qrToken) {
-      batch.delete(doc(db, PUBLIC_COLLECTION, qrToken))
+      void syncDevQrStatus(qrToken, 'deactivated', { deleted: true })
     }
-    await Promise.race([
-      batch.commit(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore timeout')), 2500)),
-    ])
-  } catch (err) {
-    console.warn('Firestore delete notice (removed locally):', err)
+    await removeReportsForElderly(id, qrToken)
+    return
   }
+
+  const batch = writeBatch(db)
+  batch.delete(doc(db, ELDERLY_COLLECTION, id))
+  if (qrToken) {
+    // Write a scrubbed tombstone rather than deleting so stale ?d= QR stickers cannot resurrect the profile
+    batch.set(doc(db, PUBLIC_COLLECTION, qrToken), {
+      caregiverId: cloudUid,
+      qrStatus: 'deactivated',
+      deleted: true,
+      fullName: '',
+      photoUrl: '',
+      emergencyContactName: '',
+      emergencyContactPhone: '',
+      assistanceInstructions: '',
+    })
+  }
+
+  await withTimeout(
+    batch.commit(),
+    CLOUD_WRITE_TIMEOUT_MS,
+    'Could not remove senior profile from cloud database. Please retry.',
+  )
+
+  await removeReportsForElderly(id, qrToken)
 }

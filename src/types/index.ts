@@ -21,6 +21,7 @@ export interface ElderlyProfile {
 
 export interface LocationReport {
   id: string
+  caregiverId?: string
   elderlyId: string
   elderlyName: string
   qrToken: string
@@ -36,12 +37,14 @@ export interface LocationReport {
 
 // Limited DTO sent to public finders (privacy-safe, zero private PII)
 export interface PublicElderlyView {
+  caregiverId?: string
   fullName: string
   photoUrl?: string
   emergencyContactName: string
   emergencyContactPhone: string
   assistanceInstructions: string
   qrStatus: QrStatus
+  deleted?: boolean
 }
 
 export interface CaregiverUser {

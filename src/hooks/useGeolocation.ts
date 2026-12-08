@@ -118,6 +118,36 @@ async function lookupIpRegionWithCache(): Promise<Omit<CachedIpRegion, 'expiresA
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 3000)
     try {
+      if (!import.meta.env.DEV) {
+        try {
+          const vercelRes = await fetch('/api/geo-region', {
+            cache: 'no-store',
+            signal: controller.signal,
+          })
+          const contentType = vercelRes.headers.get('content-type') || ''
+          if (vercelRes.ok && contentType.includes('application/json')) {
+            const vercelData = await vercelRes.json()
+            if (
+              vercelData?.success &&
+              typeof vercelData.latitude === 'number' &&
+              Number.isFinite(vercelData.latitude) &&
+              typeof vercelData.longitude === 'number' &&
+              Number.isFinite(vercelData.longitude)
+            ) {
+              const region = {
+                lat: vercelData.latitude,
+                lng: vercelData.longitude,
+                regionLabel: typeof vercelData.city === 'string' ? vercelData.city : '',
+              }
+              writeCachedIpRegion(region)
+              return region
+            }
+          }
+        } catch {
+          // Fall back to ipwho.is below
+        }
+      }
+
       const res = await fetch('https://ipwho.is/', {
         cache: 'no-store',
         signal: controller.signal,

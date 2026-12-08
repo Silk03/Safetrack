@@ -16,31 +16,47 @@ service cloud.firestore {
       allow read, write: if isOwner(caregiverId);
     }
 
-    // 2. Elderly Records: STRICTLY CONFIDENTIAL
+    // 2. Elderly Records: STRICTLY CONFIDENTIAL & scoped per caregiver
     // Contains home addresses, medical details, full history.
-    // NEVER accessible by public finders.
+    // NEVER accessible by public finders or other caregivers.
     match /elderly/{elderlyId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated() && resource.data.caregiverId == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.caregiverId == request.auth.uid;
+      allow update: if isAuthenticated()
+                    && resource.data.caregiverId == request.auth.uid
+                    && request.resource.data.caregiverId == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.caregiverId == request.auth.uid;
     }
 
     // 3. Public QR Projection (Looked up by unguessable qrToken)
     // Only contains public assistance data (name, phone, instructions).
     // Public finders can read by exact token (get). Listing all tokens is blocked.
-    // Only authenticated caregivers can manage/write projections.
+    // Only the owning caregiver can create, update, or tombstone their projections.
     match /public_profiles/{qrToken} {
       allow get: if true;
-      allow list: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow list: if isAuthenticated() && resource.data.caregiverId == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.caregiverId == request.auth.uid;
+      allow update: if isAuthenticated()
+                    && resource.data.caregiverId == request.auth.uid
+                    && request.resource.data.caregiverId == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.caregiverId == request.auth.uid;
     }
 
     // 4. Found Location Reports
-    // Public finders can submit a location report (create only, schema-validated).
+    // Public finders can submit a location report (create only, schema + active token validated).
     // Cannot read, list, modify, or delete existing reports.
-    // Only authenticated caregivers can read all reports, update statuses, or delete.
+    // Only the owning caregiver (matching caregiverId) can read, update, or delete their reports.
     match /location_reports/{reportId} {
-      allow create: if request.resource.data.keys().hasAll(['qrToken', 'latitude', 'longitude', 'status', 'createdAt'])
+      allow create: if request.resource.data.keys().hasAll(['qrToken', 'caregiverId', 'latitude', 'longitude', 'status', 'createdAt'])
                     && request.resource.data.status == 'pending'
                     && request.resource.data.qrToken is string
+                    && request.resource.data.qrToken.size() > 0
+                    && request.resource.data.caregiverId is string
+                    && request.resource.data.caregiverId.size() > 0
+                    && exists(/databases/$(database)/documents/public_profiles/$(request.resource.data.qrToken))
+                    && get(/databases/$(database)/documents/public_profiles/$(request.resource.data.qrToken)).data.qrStatus == 'active'
+                    && get(/databases/$(database)/documents/public_profiles/$(request.resource.data.qrToken)).data.get('deleted', false) == false
+                    && get(/databases/$(database)/documents/public_profiles/$(request.resource.data.qrToken)).data.caregiverId == request.resource.data.caregiverId
                     && request.resource.data.latitude is number
                     && request.resource.data.latitude >= -90.0 && request.resource.data.latitude <= 90.0
                     && request.resource.data.longitude is number
@@ -50,7 +66,11 @@ service cloud.firestore {
                     && (!('elderlyName' in request.resource.data) || (request.resource.data.elderlyName is string && request.resource.data.elderlyName.size() <= 200))
                     && (!('elderlyId' in request.resource.data) || request.resource.data.elderlyId is string);
 
-      allow read, update, delete: if isAuthenticated();
+      allow read: if isAuthenticated() && resource.data.caregiverId == request.auth.uid;
+      allow update: if isAuthenticated()
+                    && resource.data.caregiverId == request.auth.uid
+                    && request.resource.data.caregiverId == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.caregiverId == request.auth.uid;
     }
   }
 }

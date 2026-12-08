@@ -108,12 +108,41 @@ export function FinderLandingPage() {
         return devStatus
       })
 
-      const liveDocPromise = Promise.race([
-        getPublicElderlyByToken(token),
-        new Promise<null>((_, reject) =>
-          setTimeout(() => reject(new Error('Profile fetch timeout')), 2000),
-        ),
-      ]).catch(() => null)
+      let didFinish = false
+      const liveDocPromise = new Promise<PublicElderlyView | null>((resolve) => {
+        const timer = setTimeout(() => {
+          if (!didFinish) resolve(null)
+        }, 6000)
+
+        getPublicElderlyByToken(token)
+          .then((docData) => {
+            clearTimeout(timer)
+            if (!didFinish) {
+              didFinish = true
+              resolve(docData)
+              return
+            }
+            // Late resolution on very slow mobile network: update view if status changed
+            if (isMounted && docData) {
+              setPublicData(
+                resolveEffectivePublicView({
+                  liveDoc: docData,
+                  localOverride,
+                  localRecord,
+                  mockRecord,
+                  initialDecoded,
+                }),
+              )
+            }
+          })
+          .catch(() => {
+            clearTimeout(timer)
+            if (!didFinish) {
+              didFinish = true
+              resolve(null)
+            }
+          })
+      })
 
       const [devStatus, liveDoc] = await Promise.all([devStatusPromise, liveDocPromise])
 
@@ -155,8 +184,7 @@ export function FinderLandingPage() {
   }, [isActiveProfile, handleGetLocation])
 
   // Handle report submission to Firestore
-  const handleSubmitReport = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const submitReport = async () => {
     if (!gpsCoords || !token || !publicData || gpsCoords.source === 'ip-approx') return
 
     setIsSubmittingReport(true)
@@ -164,6 +192,7 @@ export function FinderLandingPage() {
 
     try {
       await submitFoundLocationReport({
+        caregiverId: publicData.caregiverId,
         elderlyId: token,
         elderlyName: publicData.fullName,
         qrToken: token,
@@ -173,12 +202,20 @@ export function FinderLandingPage() {
         finderMessage: finderMessage.trim(),
       })
       setReportSubmitted(true)
-    } catch {
-      // If Firestore network write fails, confirm for user safety and avoid blocking the finder
-      setReportSubmitted(true)
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to send your location pin right now. Please tap Retry or call the caregiver directly.',
+      )
     } finally {
       setIsSubmittingReport(false)
     }
+  }
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await submitReport()
   }
 
   // Copy coordinates helper for telephone description (works on HTTP & HTTPS)
@@ -453,8 +490,35 @@ export function FinderLandingPage() {
               )}
 
               {submitError && (
-                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-                  {submitError}
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200 space-y-2.5"
+                >
+                  <div className="font-bold flex items-center gap-1.5 text-red-700 dark:text-red-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Location Pin Not Sent Yet</span>
+                  </div>
+                  <p className="leading-relaxed">{submitError}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {gpsCoords && gpsCoords.source !== 'ip-approx' && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => void submitReport()}
+                        isLoading={isSubmittingReport}
+                        className="text-xs min-h-[44px]"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Retry Sending Pin
+                      </Button>
+                    )}
+                    <a
+                      href={`tel:${publicData.emergencyContactPhone}`}
+                      className="inline-flex items-center min-h-[44px] px-3 rounded-lg border border-red-300 dark:border-red-800 bg-card text-xs font-bold text-primary hover:underline"
+                    >
+                      <Phone className="w-3.5 h-3.5 mr-1.5" /> Call Caregiver Directly
+                    </a>
+                  </div>
                 </div>
               )}
 
@@ -579,14 +643,20 @@ export function FinderLandingPage() {
 
                   {/* Optional message input */}
                   <div>
-                    <label htmlFor="finder-message-input" className="text-xs font-semibold text-foreground block mb-1">
-                      Optional Note for Caregiver:
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="finder-message-input" className="text-xs font-semibold text-foreground">
+                        Optional Note for Caregiver:
+                      </label>
+                      <span className="text-[10px] text-muted-foreground font-mono">
+                        {finderMessage.length}/1000
+                      </span>
+                    </div>
                     <textarea
                       id="finder-message-input"
                       placeholder="e.g. Waiting near the corner grocery store bench, senior is safe."
                       value={finderMessage}
                       onChange={(e) => setFinderMessage(e.target.value)}
+                      maxLength={1000}
                       rows={2}
                       className="w-full text-xs p-3 rounded-xl border border-input bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-all"
                     />

@@ -12,7 +12,7 @@ test.describe('Module 07: Security, Privacy, and Accessibility Audit', () => {
       await page.goto(route)
       await expect(page).toHaveURL(/.*login/)
       await expect(page.getByRole('heading', { name: 'SafeTrack', exact: true })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: /Sign In to Portal/i })).toBeVisible()
     }
   })
 

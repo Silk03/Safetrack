@@ -1,10 +1,8 @@
 import {
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
   signInAnonymously,
   signOut,
   sendPasswordResetEmail,
-  updateProfile,
   onAuthStateChanged,
   type User,
 } from 'firebase/auth'
@@ -25,20 +23,6 @@ export const loginWithFirebase = async (email: string, pass: string): Promise<Ca
   const cred = await signInWithEmailAndPassword(auth, email, pass)
   const mapped = mapFirebaseUserToCaregiver(cred.user)
   if (!mapped) throw new Error('Failed to retrieve caregiver profile.')
-  return mapped
-}
-
-export const registerCaregiverWithFirebase = async (
-  email: string,
-  pass: string,
-  displayName: string,
-): Promise<CaregiverUser> => {
-  const cred = await createUserWithEmailAndPassword(auth, email, pass)
-  if (displayName) {
-    await updateProfile(cred.user, { displayName })
-  }
-  const mapped = mapFirebaseUserToCaregiver(cred.user)
-  if (!mapped) throw new Error('Failed to create caregiver profile.')
   return mapped
 }
 

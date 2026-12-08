@@ -6,6 +6,7 @@ const PUBLIC_COLLECTION = 'public_profiles'
 const DEV_HOST_IP_KEY = 'safetrack_dev_host_ip'
 const LOCAL_QR_STATUS_KEY = 'safetrack_qr_status_overrides'
 export const DEFAULT_LAN_IP = '192.168.1.12'
+const IS_DEV_SYNC_ENABLED = import.meta.env.DEV
 
 export interface QrStatusOverride {
   qrStatus: QrStatus
@@ -76,6 +77,7 @@ export const syncDevQrStatus = async (
 ): Promise<void> => {
   if (!qrToken) return
   const record = saveLocalQrStatus(qrToken, qrStatus, options)
+  if (!IS_DEV_SYNC_ENABLED) return
 
   try {
     await fetch('/api/qr-status', {
@@ -90,7 +92,7 @@ export const syncDevQrStatus = async (
       }),
     })
   } catch {
-    // Expected in production hosting where /api/qr-status is unavailable
+    // Expected when dev server middleware is unavailable
   }
 }
 
@@ -98,7 +100,7 @@ export const syncDevQrStatus = async (
  * Fetches cross-device QR status from the Vite dev server API when running in dev/demo mode.
  */
 export const fetchDevQrStatus = async (qrToken: string): Promise<QrStatusOverride | null> => {
-  if (!qrToken || typeof fetch === 'undefined') return null
+  if (!IS_DEV_SYNC_ENABLED || !qrToken || typeof fetch === 'undefined') return null
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 1500)
   try {
@@ -160,7 +162,7 @@ export const resolveEffectivePublicView = ({
     effectiveOverride = devStatus || localOverride || null
   }
 
-  if (effectiveOverride?.deleted) {
+  if (effectiveOverride?.deleted || liveDoc?.deleted) {
     return null
   }
 
@@ -173,8 +175,8 @@ export const resolveEffectivePublicView = ({
   if (!baseView) return null
 
   const authoritativeStatus: QrStatus =
-    effectiveOverride?.qrStatus ??
     liveDoc?.qrStatus ??
+    effectiveOverride?.qrStatus ??
     localRecord?.qrStatus ??
     initialDecoded?.qrStatus ??
     mockRecord?.qrStatus ??
@@ -331,7 +333,10 @@ export const getEffectivePublicUrl = (
       baseUrl = `${window.location.origin}/s/${qrToken}`
     }
   } else {
-    baseUrl = `https://safetrack-2e32f.web.app/s/${qrToken}`
+    const fallbackOrigin =
+      (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.replace(/\/$/, '') ||
+      'https://safe-track-taupe.vercel.app'
+    baseUrl = `${fallbackOrigin}/s/${qrToken}`
   }
 
   if (payload) {

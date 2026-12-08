@@ -3,9 +3,9 @@ import type { CaregiverUser } from '../types'
 
 export interface AuthContextType {
   user: CaregiverUser | null
+  isDemoMode: boolean
   loading: boolean
   login: (email: string, pass: string) => Promise<boolean>
-  registerAccount: (email: string, pass: string, name: string) => Promise<boolean>
   resetPassword: (email: string) => Promise<void>
   logout: () => Promise<void>
   loginDemo: () => void

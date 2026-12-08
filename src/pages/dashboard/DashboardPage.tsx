@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Users,
@@ -11,12 +11,14 @@ import {
   ShieldAlert,
   Navigation,
   RotateCcw,
+  Bell,
 } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { LocationMap } from '../../components/map/LocationMap'
 import { Modal } from '../../components/ui/Modal'
+import { useAuth } from '../../hooks/useAuth'
 import {
   subscribeToElderlyList,
   getLocalElderlyRecords,
@@ -29,49 +31,97 @@ import {
 import {
   getActiveMapReports,
   getActivePendingReports,
+  isReportForDeactivatedPatient,
 } from '../../utils/reportVisibility'
+import { playAlertChime, showBrowserReportNotification } from '../../utils/audioAlert'
 import type { ElderlyProfile, LocationReport } from '../../types'
 
 export function DashboardPage() {
-  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(getLocalElderlyRecords)
-  const [reports, setReports] = useState<LocationReport[]>(getInitialStarterReports)
+  const { user, isDemoMode } = useAuth()
+  const [elderlyList, setElderlyList] = useState<ElderlyProfile[]>(() =>
+    isDemoMode ? getLocalElderlyRecords() : [],
+  )
+  const [reports, setReports] = useState<LocationReport[]>(() =>
+    isDemoMode ? getInitialStarterReports() : [],
+  )
   const [selectedReport, setSelectedReport] = useState<LocationReport | null>(null)
-  const [isLiveReports, setIsLiveReports] = useState(false)
+  const [isLiveReports, setIsLiveReports] = useState(!isDemoMode)
   const [isMapSyncing, setIsMapSyncing] = useState(true)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'),
+  )
+  const isInitialReportsMount = useRef(true)
+  const prevPendingIds = useRef<Set<string>>(new Set())
+  const elderlyListRef = useRef<ElderlyProfile[]>(elderlyList)
+
+  useEffect(() => {
+    elderlyListRef.current = elderlyList
+  }, [elderlyList])
 
   // Subscribe to elderly profiles
   useEffect(() => {
     const unsubscribe = subscribeToElderlyList(
       (profiles) => {
-        if (profiles && profiles.length > 0) {
-          setElderlyList(profiles)
-        } else {
+        setElderlyList(profiles)
+      },
+      (error) => {
+        if (isDemoMode) {
           setElderlyList(getLocalElderlyRecords())
+        } else {
+          setSyncError(error.message || 'Unable to sync elderly profiles.')
         }
       },
-      () => {
-        setElderlyList(getLocalElderlyRecords())
-      },
+      user?.uid,
+      isDemoMode,
     )
     return () => unsubscribe()
-  }, [])
+  }, [user?.uid, isDemoMode])
 
   // Subscribe to real-time location reports
   useEffect(() => {
+    isInitialReportsMount.current = true
     const unsubscribe = subscribeToLocationReports(
       (liveReports) => {
+        if (!isInitialReportsMount.current) {
+          const newestPending = liveReports.find(
+            (r) =>
+              !prevPendingIds.current.has(r.id) &&
+              r.status === 'pending' &&
+              !isReportForDeactivatedPatient(r, elderlyListRef.current),
+          )
+          if (newestPending) {
+            playAlertChime()
+            showBrowserReportNotification(newestPending.elderlyName, newestPending.finderMessage)
+          }
+        }
+        prevPendingIds.current = new Set(liveReports.map((r) => r.id))
+        isInitialReportsMount.current = false
         setReports(liveReports)
-        setIsLiveReports(liveReports.length > 0)
+        setIsLiveReports(!isDemoMode || liveReports.length > 0)
+        setSyncError(null)
       },
       (error) => {
-        console.warn('Dashboard reports subscription notice (continuing with local/API sync):', error)
+        setSyncError(error.message || 'Unable to sync live location reports.')
       },
       () => {
         setIsMapSyncing(false)
       },
+      user?.uid,
+      isDemoMode,
     )
     return () => unsubscribe()
-  }, [])
+  }, [user?.uid, isDemoMode])
+
+  const handleEnableBrowserAlerts = async () => {
+    if (typeof Notification === 'undefined') return
+    try {
+      const result = await Notification.requestPermission()
+      setNotifPermission(result)
+    } catch {
+      // Ignore permission prompt errors
+    }
+  }
 
   const activeQrCount = elderlyList.filter((e) => e.qrStatus === 'active').length
   const activePercentage =
@@ -118,7 +168,9 @@ export function DashboardPage() {
     try {
       await updateReportStatusInFirestore(reportId, newStatus, targetReport)
     } catch (err) {
-      console.warn('Dashboard report status update fallback to local state:', err)
+      setSyncError(
+        err instanceof Error ? err.message : 'Failed to update report status in cloud database.',
+      )
     }
   }
 
@@ -132,7 +184,19 @@ export function DashboardPage() {
             Monitor registered seniors, manage emergency QR bracelets, and review incoming location reports.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!isDemoMode && notifPermission === 'default' && (
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              onClick={handleEnableBrowserAlerts}
+              className="min-h-[44px]"
+            >
+              <Bell className="w-4 h-4 text-primary" />
+              Enable Alerts
+            </Button>
+          )}
           <Link to="/elderly">
             <Button variant="primary" size="md">
               <PlusCircle className="w-4 h-4" />
@@ -147,6 +211,17 @@ export function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      {/* Sync Error Banner */}
+      {syncError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-3.5 text-xs font-medium text-red-800 dark:text-red-200 flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+          <span>{syncError}</span>
+        </div>
+      )}
 
       {/* Urgent Attention Alert Banner */}
       {pendingReports.length > 0 && (
