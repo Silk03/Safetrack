@@ -72,7 +72,7 @@ Source plan: `tasks/plan.md`
 
 **Verification:**
 - [x] Build succeeds: `npm run build`
-- [ ] Deploy rules & indexes: `firebase deploy --only firestore`
+- [x] Deploy rules & indexes: `firebase deploy --only firestore` (deployed to `safetrack-2e32f`)
 - [ ] Manual check: Two separate caregiver accounts on hosted site only see their own registered seniors and location reports.
 
 **Dependencies:** Task 2

@@ -14,6 +14,7 @@ import { auth, db } from '../firebase/firebase'
 import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import { clearDeletedElderlyRef, removeReportsForElderly } from '../reports/reportService'
 import { syncDevQrStatus } from '../qr/qrService'
+import { stripUndefined } from '../../utils/firestoreData'
 import type { ElderlyProfile, PublicElderlyView, QrStatus } from '../../types'
 
 const ELDERLY_COLLECTION = 'elderly'
@@ -216,13 +217,13 @@ export const createElderlyProfile = async (
   const now = new Date().toISOString()
   const cloudUid = auth.currentUser?.uid
 
-  const fullProfile: ElderlyProfile = {
+  const fullProfile: ElderlyProfile = stripUndefined({
     ...profileData,
     caregiverId: cloudUid || profileData.caregiverId,
     id: newId,
     createdAt: now,
     updatedAt: now,
-  }
+  })
 
   // Demo / local mode path
   if (!cloudUid) {
@@ -235,12 +236,12 @@ export const createElderlyProfile = async (
   const batch = writeBatch(db)
   const newDocRef = doc(db, ELDERLY_COLLECTION, newId)
 
-  batch.set(newDocRef, {
+  batch.set(newDocRef, stripUndefined({
     ...fullProfile,
     _serverTimestamp: serverTimestamp(),
-  })
+  }))
 
-  const publicData: PublicElderlyView = {
+  const publicData: PublicElderlyView = stripUndefined({
     caregiverId: cloudUid,
     fullName: fullProfile.fullName,
     photoUrl: fullProfile.photoUrl || '',
@@ -249,7 +250,7 @@ export const createElderlyProfile = async (
     assistanceInstructions: fullProfile.assistanceInstructions,
     qrStatus: fullProfile.qrStatus,
     deleted: false,
-  }
+  })
   const publicDocRef = doc(db, PUBLIC_COLLECTION, fullProfile.qrToken)
   batch.set(publicDocRef, publicData)
 
@@ -288,11 +289,11 @@ export const updateElderlyProfile = async (
   const docRef = doc(db, ELDERLY_COLLECTION, id)
   const now = new Date().toISOString()
 
-  batch.update(docRef, {
+  batch.update(docRef, stripUndefined({
     ...updates,
     caregiverId: cloudUid,
     updatedAt: now,
-  })
+  }))
 
   const token = updates.qrToken || currentQrToken
   if (token) {
@@ -310,7 +311,7 @@ export const updateElderlyProfile = async (
       publicUpdates.assistanceInstructions = updates.assistanceInstructions
     if (updates.qrStatus !== undefined) publicUpdates.qrStatus = updates.qrStatus
 
-    batch.set(publicDocRef, publicUpdates, { merge: true })
+    batch.set(publicDocRef, stripUndefined(publicUpdates), { merge: true })
   }
 
   await withTimeout(
@@ -398,12 +399,12 @@ export const replaceQrTokenInFirestore = async (
   const batch = writeBatch(db)
   const now = new Date().toISOString()
 
-  batch.update(doc(db, ELDERLY_COLLECTION, elderlyId), {
+  batch.update(doc(db, ELDERLY_COLLECTION, elderlyId), stripUndefined({
     caregiverId: cloudUid,
     qrToken: newToken,
     qrStatus: 'active',
     updatedAt: now,
-  })
+  }))
 
   batch.set(
     doc(db, PUBLIC_COLLECTION, oldToken),
@@ -411,7 +412,7 @@ export const replaceQrTokenInFirestore = async (
     { merge: true },
   )
 
-  const newPublicData: PublicElderlyView = {
+  const newPublicData: PublicElderlyView = stripUndefined({
     caregiverId: cloudUid,
     fullName: profile.fullName,
     photoUrl: profile.photoUrl || '',
@@ -420,7 +421,7 @@ export const replaceQrTokenInFirestore = async (
     assistanceInstructions: profile.assistanceInstructions,
     qrStatus: 'active',
     deleted: false,
-  }
+  })
   batch.set(doc(db, PUBLIC_COLLECTION, newToken), newPublicData)
 
   await withTimeout(

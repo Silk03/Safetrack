@@ -17,11 +17,11 @@ Deploy SafeTrack to Firebase Hosting, configure production domains, set up autom
   - Single-Page Application (SPA) rewrites for all routes (`/**` &rarr; `/index.html`) so public QR URLs (`/s/:token`) resolve correctly on page refresh.
 
 #### Task 8.2: Deploy Security Rules & Indexes
-- [ ] Deploy production Firestore security rules:
+- [x] Deploy production Firestore security rules and indexes:
   ```bash
-  firebase deploy --only firestore:rules
+  firebase deploy --only firestore
   ```
-- [ ] Verify rules deployment in Firebase Console.
+- [x] Verify rules deployment in Firebase Console (rules released and both `caregiverId + createdAt` indexes listed for `safetrack-2e32f`).
 
 #### Task 8.3: Production Build & Asset Optimization
 - [ ] Configure production build environment variables.
