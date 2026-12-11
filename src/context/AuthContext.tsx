@@ -4,6 +4,7 @@ import { AuthContext } from '../hooks/useAuth'
 import {
   loginWithFirebase,
   logoutWithFirebase,
+  registerWithFirebase,
   resetPasswordWithFirebase,
   subscribeToAuthChanges,
   signInAnonymouslyWithFirebase,
@@ -68,6 +69,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const register = async (
+    email: string,
+    pass: string,
+    displayName: string,
+  ): Promise<boolean> => {
+    setLoading(true)
+    try {
+      localStorage.removeItem(DEMO_SESSION_KEY)
+      const newUser = await registerWithFirebase(email, pass, displayName)
+      setUser(newUser)
+      return true
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const resetPassword = async (email: string): Promise<void> => {
     await resetPasswordWithFirebase(email)
   }
@@ -96,7 +113,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, isDemoMode, loading, login, resetPassword, logout, loginDemo }}
+      value={{ user, isDemoMode, loading, login, register, resetPassword, logout, loginDemo }}
     >
       {children}
     </AuthContext.Provider>

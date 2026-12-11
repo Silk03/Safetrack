@@ -1,6 +1,16 @@
 import React, { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { Shield, Lock, Mail, ArrowRight, UserCheck, Info, KeyRound, AlertTriangle } from 'lucide-react'
+import {
+  Shield,
+  Lock,
+  Mail,
+  ArrowRight,
+  UserCheck,
+  UserPlus,
+  Info,
+  KeyRound,
+  AlertTriangle,
+} from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/Card'
@@ -9,17 +19,25 @@ import { useAuth } from '../../hooks/useAuth'
 import { getAuthErrorMessage } from '../../services/firebase/authService'
 import { getMissingFirebaseEnvVars, isFirebaseConfigured } from '../../services/firebase/firebase'
 
-type AuthMode = 'signin' | 'reset'
+type AuthMode = 'signin' | 'reset' | 'register'
+
+const MIN_PASSWORD_LENGTH = 8
 
 export function LoginPage() {
   const [mode, setMode] = useState<AuthMode>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+
+  const [fullName, setFullName] = useState('')
+  const [registerEmail, setRegisterEmail] = useState('')
+  const [registerPassword, setRegisterPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+
   const [error, setError] = useState('')
   const [successMsg, setSuccessMsg] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const { user, loading, login, resetPassword, loginDemo } = useAuth()
+  const { user, loading, login, register, resetPassword, loginDemo } = useAuth()
   const navigate = useNavigate()
   const firebaseReady = isFirebaseConfigured()
   const missingEnvVars = firebaseReady ? [] : getMissingFirebaseEnvVars()
@@ -32,9 +50,64 @@ export function LoginPage() {
     setMode(nextMode)
     setError('')
     setSuccessMsg('')
+    setIsSubmitting(false)
+    setPassword('')
+    setRegisterPassword('')
+    setConfirmPassword('')
+  }
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setSuccessMsg('')
+
+    const trimmedName = fullName.trim()
+    const trimmedEmail = registerEmail.trim()
+
+    if (!trimmedName || !trimmedEmail) {
+      setError('Please provide your full name and email address.')
+      return
+    }
+
+    if (registerPassword.length < MIN_PASSWORD_LENGTH) {
+      setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`)
+      return
+    }
+
+    if (registerPassword !== confirmPassword) {
+      setError('Passwords do not match. Please re-enter them.')
+      return
+    }
+
+    if (!firebaseReady) {
+      setError(
+        'Cloud authentication is not configured for this deployment. Please contact your administrator.',
+      )
+      return
+    }
+
+    setIsSubmitting(true)
+    try {
+      await register(trimmedEmail, registerPassword, trimmedName)
+      navigate('/dashboard')
+    } catch (err: unknown) {
+      const firebaseError = err as { code?: string; message?: string }
+      setError(
+        firebaseError?.code
+          ? getAuthErrorMessage(firebaseError.code)
+          : firebaseError?.message || 'Unable to create the account. Please try again.',
+      )
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
+    if (mode === 'register') {
+      await handleRegisterSubmit(e)
+      return
+    }
+
     e.preventDefault()
     setError('')
     setSuccessMsg('')
@@ -104,12 +177,19 @@ export function LoginPage() {
     navigate('/dashboard')
   }
 
-  const headerTitle = mode === 'reset' ? 'Reset Caregiver Password' : 'Caregiver Sign In'
+  const headerTitle =
+    mode === 'reset'
+      ? 'Reset Caregiver Password'
+      : mode === 'register'
+        ? 'Create Caregiver Account'
+        : 'Caregiver Sign In'
 
   const headerDescription =
     mode === 'reset'
       ? 'Enter your registered email to receive a password reset link.'
-      : 'Access your caregiver dashboard to manage seniors and alerts.'
+      : mode === 'register'
+        ? 'Create your caregiver account to manage seniors and alerts.'
+        : 'Access your caregiver dashboard to manage seniors and alerts.'
 
   return (
     <div className="relative flex min-h-screen items-center justify-center p-4 bg-background transition-colors">
@@ -147,7 +227,7 @@ export function LoginPage() {
           </div>
         )}
 
-        {/* Login / Reset Card */}
+        {/* Login / Reset / Register Card */}
         <Card className="shadow-lg border-border">
           <CardHeader className="pb-3">
             <div>
@@ -176,36 +256,104 @@ export function LoginPage() {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
-              <div className="relative">
-                <Input
-                  label="Caregiver Email"
-                  type="email"
-                  placeholder="caregiver@safetrack.org"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="pr-10"
-                  required
-                />
-                <Mail className="absolute right-3 top-9 h-4 w-4 text-muted-foreground pointer-events-none" />
-              </div>
+              {mode === 'register' ? (
+                <>
+                  <div className="relative">
+                    <Input
+                      label="Full name"
+                      type="text"
+                      placeholder="Juan Dela Cruz"
+                      autoComplete="name"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      required
+                    />
+                  </div>
 
-              {mode !== 'reset' && (
-                <div className="relative">
-                  <Input
-                    label="Password"
-                    type="password"
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="pr-10"
-                    required
-                  />
-                  <Lock className="absolute right-3 top-9 h-4 w-4 text-muted-foreground pointer-events-none" />
-                </div>
+                  <div className="relative">
+                    <Input
+                      label="Email"
+                      type="email"
+                      placeholder="caregiver@safetrack.org"
+                      autoComplete="email"
+                      value={registerEmail}
+                      onChange={(e) => setRegisterEmail(e.target.value)}
+                      className="pr-10"
+                      required
+                    />
+                    <Mail className="absolute right-3 top-9 h-4 w-4 text-muted-foreground pointer-events-none" />
+                  </div>
+
+                  <div className="relative">
+                    <Input
+                      label="Password"
+                      type="password"
+                      placeholder="At least 8 characters"
+                      autoComplete="new-password"
+                      value={registerPassword}
+                      onChange={(e) => setRegisterPassword(e.target.value)}
+                      className="pr-10"
+                      required
+                    />
+                    <Lock className="absolute right-3 top-9 h-4 w-4 text-muted-foreground pointer-events-none" />
+                  </div>
+
+                  <div className="relative">
+                    <Input
+                      label="Confirm password"
+                      type="password"
+                      placeholder="Re-enter your password"
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="pr-10"
+                      required
+                    />
+                    <Lock className="absolute right-3 top-9 h-4 w-4 text-muted-foreground pointer-events-none" />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Input
+                      label="Caregiver Email"
+                      type="email"
+                      placeholder="caregiver@safetrack.org"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="pr-10"
+                      required
+                    />
+                    <Mail className="absolute right-3 top-9 h-4 w-4 text-muted-foreground pointer-events-none" />
+                  </div>
+
+                  {mode !== 'reset' && (
+                    <div className="relative">
+                      <Input
+                        label="Password"
+                        type="password"
+                        placeholder="••••••••"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="pr-10"
+                        required
+                      />
+                      <Lock className="absolute right-3 top-9 h-4 w-4 text-muted-foreground pointer-events-none" />
+                    </div>
+                  )}
+                </>
               )}
 
               {mode === 'signin' && (
-                <div className="flex justify-end">
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('register')}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline cursor-pointer min-h-[32px]"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>Create account</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => switchMode('reset')}
@@ -216,21 +364,31 @@ export function LoginPage() {
                 </div>
               )}
 
-              <Button type="submit" variant="primary" className="w-full mt-2 min-h-[44px]" isLoading={isSubmitting}>
+              <Button
+                type="submit"
+                variant="primary"
+                className="w-full mt-2 min-h-[44px]"
+                isLoading={isSubmitting}
+              >
                 {mode === 'signin' ? (
                   <>
                     <span>Sign In to Portal</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
-                ) : (
+                ) : mode === 'reset' ? (
                   <>
                     <KeyRound className="h-4 w-4" />
                     <span>Send Reset Link</span>
                   </>
+                ) : (
+                  <>
+                    <UserPlus className="h-4 w-4" />
+                    <span>Create Account</span>
+                  </>
                 )}
               </Button>
 
-              {mode === 'reset' && (
+              {mode !== 'signin' && (
                 <button
                   type="button"
                   onClick={() => switchMode('signin')}
@@ -241,30 +399,33 @@ export function LoginPage() {
               )}
             </form>
 
-            <p className="text-[11px] text-center text-muted-foreground leading-relaxed">
-              Registration is restricted to authorized caregivers. Contact your SafeTrack
-              administrator to provision an account.
-            </p>
+            {mode !== 'register' && (
+              <p className="text-[11px] text-center text-muted-foreground leading-relaxed">
+                New caregiver? Use Create account to register your own portal access.
+              </p>
+            )}
 
             {/* Offline Demo Access */}
-            <div className="pt-4 border-t border-border">
-              <div className="rounded-xl bg-muted/40 p-3 text-center space-y-2 border border-border/60">
-                <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-                  <Info className="w-3.5 h-3.5 text-primary shrink-0" />
-                  <span>Local Preview Mode (no cross-device QR sync)</span>
+            {mode === 'signin' && (
+              <div className="pt-4 border-t border-border">
+                <div className="rounded-xl bg-muted/40 p-3 text-center space-y-2 border border-border/60">
+                  <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+                    <Info className="w-3.5 h-3.5 text-primary shrink-0" />
+                    <span>Local Preview Mode (no cross-device QR sync)</span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full bg-card hover:bg-accent text-xs min-h-[44px]"
+                    onClick={handleDemoLogin}
+                  >
+                    <UserCheck className="h-3.5 w-3.5 text-primary" />
+                    <span>Continue as Demo Caregiver</span>
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-full bg-card hover:bg-accent text-xs min-h-[44px]"
-                  onClick={handleDemoLogin}
-                >
-                  <UserCheck className="h-3.5 w-3.5 text-primary" />
-                  <span>Continue as Demo Caregiver</span>
-                </Button>
               </div>
-            </div>
+            )}
           </CardContent>
         </Card>
 

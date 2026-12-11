@@ -1,6 +1,8 @@
 import {
+  createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInAnonymously,
+  updateProfile,
   signOut,
   sendPasswordResetEmail,
   onAuthStateChanged,
@@ -17,6 +19,22 @@ export const mapFirebaseUserToCaregiver = (user: User | null): CaregiverUser | n
     displayName: user.displayName || user.email?.split('@')[0] || 'Caregiver',
     role: 'caregiver',
   }
+}
+
+export const registerWithFirebase = async (
+  email: string,
+  pass: string,
+  displayName: string,
+): Promise<CaregiverUser> => {
+  const cred = await createUserWithEmailAndPassword(auth, email, pass)
+  try {
+    await updateProfile(cred.user, { displayName })
+  } catch {
+    // The account is created; a missing display name is not a blocker.
+  }
+  const mapped = mapFirebaseUserToCaregiver(auth.currentUser || cred.user)
+  if (!mapped) throw new Error('Failed to retrieve caregiver profile.')
+  return mapped
 }
 
 export const loginWithFirebase = async (email: string, pass: string): Promise<CaregiverUser> => {

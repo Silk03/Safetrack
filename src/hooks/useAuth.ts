@@ -6,6 +6,7 @@ export interface AuthContextType {
   isDemoMode: boolean
   loading: boolean
   login: (email: string, pass: string) => Promise<boolean>
+  register: (email: string, pass: string, displayName: string) => Promise<boolean>
   resetPassword: (email: string) => Promise<void>
   logout: () => Promise<void>
   loginDemo: () => void
