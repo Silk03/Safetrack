@@ -15,6 +15,7 @@ import { MOCK_ELDERLY_PROFILES } from '../../utils/mockData'
 import { clearDeletedElderlyRef, removeReportsForElderly } from '../reports/reportService'
 import { syncDevQrStatus } from '../qr/qrService'
 import { stripUndefined } from '../../utils/firestoreData'
+import { filterElderlyByCaregiver, isOwnedByCaregiver } from '../../utils/caregiverScope'
 import type { ElderlyProfile, PublicElderlyView, QrStatus } from '../../types'
 
 const ELDERLY_COLLECTION = 'elderly'
@@ -123,10 +124,11 @@ export const getElderlyList = async (
     orderBy('createdAt', 'desc'),
   )
   const snapshot = await getDocs(q)
-  return snapshot.docs.map((d) => ({
+  const profiles = snapshot.docs.map((d) => ({
     id: d.id,
     ...(d.data() as Omit<ElderlyProfile, 'id'>),
   }))
+  return filterElderlyByCaregiver(profiles, uid)
 }
 
 /**
@@ -170,7 +172,7 @@ export const subscribeToElderlyList = (
           id: d.id,
           ...(d.data() as Omit<ElderlyProfile, 'id'>),
         }))
-        callback(firestoreList)
+        callback(filterElderlyByCaregiver(firestoreList, activeUid))
       },
       (error) => {
         console.warn('Firestore elderly subscription error:', error)
@@ -199,7 +201,8 @@ export const getElderlyById = async (
     const docRef = doc(db, ELDERLY_COLLECTION, id)
     const snapshot = await getDoc(docRef)
     if (snapshot.exists()) {
-      return { id: snapshot.id, ...(snapshot.data() as Omit<ElderlyProfile, 'id'>) }
+      const profile = { id: snapshot.id, ...(snapshot.data() as Omit<ElderlyProfile, 'id'>) }
+      return isOwnedByCaregiver(profile, auth.currentUser?.uid) ? profile : null
     }
     return null
   }
